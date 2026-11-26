@@ -7,12 +7,12 @@
 #if defined(_MSC_VER)
 #include <intrin.h>
 #elif defined(__GNUC__) || defined(__clang__)
-#if (defined(__x86_64__) || defined(__i386__))
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__clang__) || __GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3))
 #include <cpuid.h>
 #endif
 #endif
 
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(_MSC_VER) && defined(__GNUC__) && !(__GNUC__ >= 5 || defined(__clang__))
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(_MSC_VER) && defined(__GNUC__) && !(__GNUC__ >= 5 || defined(__clang__)) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3))
 static unsigned long long histo_xgetbv0(void) {
     unsigned int eax = 0, edx = 0;
     __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
@@ -35,7 +35,7 @@ bool histo_simd_has_avx2(void) {
 #elif defined(__GNUC__) && (__GNUC__ >= 5 || defined(__clang__))
     __builtin_cpu_init();
     return (__builtin_cpu_supports("avx2") != 0) && (__builtin_cpu_supports("fma") != 0);
-#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__)) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3))
     unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
     if (__get_cpuid_max(0, NULL) >= 7) {
         __cpuid(1, eax, ebx, ecx, edx);
@@ -68,7 +68,7 @@ bool histo_simd_has_avx512(void) {
 #elif defined(__GNUC__) && (__GNUC__ >= 5 || defined(__clang__))
     __builtin_cpu_init();
     return (__builtin_cpu_supports("avx512f") != 0) && (__builtin_cpu_supports("fma") != 0);
-#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__)) && (__GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 3))
     unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
     if (__get_cpuid_max(0, NULL) >= 7) {
         __cpuid(1, eax, ebx, ecx, edx);
