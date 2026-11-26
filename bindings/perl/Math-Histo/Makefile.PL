@@ -92,6 +92,9 @@ $args{CONFIGURE_REQUIRES}{'Alien::libhisto'} = '0.4.0';
 
 my $alien_libs = Alien::libhisto->libs;
 $alien_libs =~ s/-lhisto/-lhistocli -lhisto/;
+if ($^O ne 'MSWin32' && $alien_libs !~ /-lpthread\b/) {
+    $alien_libs .= ' -lpthread';
+}
 $args{LIBS} = [ $alien_libs ];
 
 WriteMakefile(%args);

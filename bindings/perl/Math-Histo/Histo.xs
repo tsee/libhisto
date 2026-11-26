@@ -1306,7 +1306,7 @@ serialize_binary(histo2d_t *self)
             croak("Math::Histo::2D::serialize_binary failed");
         }
         RETVAL = newSVpvn((const char*)out_buf, out_size);
-        free(out_buf);
+        histo_free_buffer(out_buf);
     OUTPUT:
         RETVAL
 
@@ -1322,7 +1322,7 @@ serialize_json(histo2d_t *self, int pretty=0)
             croak("Math::Histo::2D::serialize_json failed");
         }
         RETVAL = newSVpv(json, size);
-        free(json);
+        histo_free_buffer(json);
     OUTPUT:
         RETVAL
 
@@ -1954,7 +1954,7 @@ serialize_binary(histo_sketch_t *self)
             croak("Math::Histo::Sketch::serialize_binary failed");
         }
         RETVAL = newSVpvn((const char*)out_buf, out_size);
-        free(out_buf);
+        histo_free_buffer(out_buf);
     OUTPUT:
         RETVAL
 
