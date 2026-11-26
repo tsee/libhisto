@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.2] - 2026-11-26
+
+### Fixed
+- **Core C SIMD Detection (`src/simd.c`, `src/histo.c`, `src/histo2d.c`)**:
+  - Required `fma` alongside `avx2` / `avx512f` and added OSXSAVE + `XCR0` (`xgetbv`) checks in `histo_simd_has_avx2()` and `histo_simd_has_avx512()` to prevent `STATUS_ILLEGAL_INSTRUCTION` (`0xC000001D`) on CPUs/VMs lacking FMA or OS vector state support.
+  - Guarded `<cpuid.h>` inclusion and GCC CPUID intrinsics on GCC >= 4.3 for legacy MinGW compatibility.
+  - Skipped SIMD dispatch for tiny batches (`n < 8`).
+- **Perl Bindings (`bindings/perl/Math-Histo`)**:
+  - Replaced `free()` with `histo_free_buffer()` in `Math::Histo::2D::serialize_binary`, `Math::Histo::2D::serialize_json`, and `Math::Histo::Sketch::serialize_binary` to eliminate Strawberry Perl `Free to wrong pool` crashes.
+  - Linked `-lpthread` on non-`MSWin32` targets in `Makefile.PL` so `libhistocli` resolves `pthread_create` on non-threaded Perls (e.g. FreeBSD).
+  - Converted C99 `for`-loop initial declarations in `Histo.xs` to C89-compatible block-scoped declarations for GCC < 5.
+  - Upgraded `Alien::libhisto` configure and runtime requirement to `0.4.2`.
+- **Perl Bindings (`bindings/perl/Alien-libhisto`, `bindings/perl/Math-Histo-PDL`)**:
+  - Synchronized versions and prerequisites to `0.4.2`.
+
+---
+
 ## [0.4.1] - 2026-09-13
 
 ### Fixed
