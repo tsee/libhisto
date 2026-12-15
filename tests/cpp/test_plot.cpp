@@ -37,7 +37,21 @@ HISTO_TEST(PlotTest, Render2DHeatmap) {
   PlotOptions opts;
   opts.title = "C++ 2D";
   opts.palette = Palette::kTurbo;
+  opts.format = PlotFormat::kTerminal;
+  opts.height = 0;
+  opts.x_label = "X";
+  opts.y_label = "Y";
   auto res = Plot(h2, opts);
   EXPECT_TRUE(res.ok());
   EXPECT_TRUE(res->find("C++ 2D") != std::string::npos);
+
+  auto buf2d = PlotBuffer(h2, opts);
+  EXPECT_TRUE(buf2d.ok());
+  EXPECT_EQ(buf2d->size(), res->size());
+
+  Histogram h1(4, 0.0, 4.0);
+  h1.Fill(1.0);
+  auto buf1d = PlotBuffer(h1, opts);
+  EXPECT_TRUE(buf1d.ok());
+  EXPECT_TRUE(!buf1d->empty());
 }

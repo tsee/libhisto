@@ -5,6 +5,7 @@
 #define LIBHISTO_PLOT_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,13 @@ enum class Palette {
 };
 
 /**
+ * @brief Supported rendering output target formats.
+ */
+enum class PlotFormat : int {
+  kTerminal = HISTO_PLOT_FORMAT_TERMINAL,
+};
+
+/**
  * @brief Summary statistics box display mode.
  */
 enum class StatsMode {
@@ -72,6 +80,10 @@ struct PlotOptions {
   std::string title;
   StatsMode stats_mode = StatsMode::kDefault;
   std::vector<Annotation> annotations;
+  PlotFormat format = PlotFormat::kTerminal;
+  int height = 0;
+  std::string x_label;
+  std::string y_label;
 };
 
 namespace detail {
@@ -88,6 +100,10 @@ inline histo_plot_options_t ToCPlotOptions(
   c_opts.show_errors = opts.show_errors;
   c_opts.title = opts.title.empty() ? nullptr : opts.title.c_str();
   c_opts.stats_mode = static_cast<histo_stats_mode_t>(opts.stats_mode);
+  c_opts.format = static_cast<histo_plot_format_t>(opts.format);
+  c_opts.height = opts.height;
+  c_opts.x_label = opts.x_label.empty() ? nullptr : opts.x_label.c_str();
+  c_opts.y_label = opts.y_label.empty() ? nullptr : opts.y_label.c_str();
 
   c_anns->clear();
   if (!opts.annotations.empty()) {
@@ -179,6 +195,64 @@ inline Result<std::string> Sparkline(const HistogramView& h,
 inline Result<std::string> Sparkline(const Histogram& h,
                                      bool use_color = false) noexcept {
   return Sparkline(h.view(), use_color);
+}
+
+/**
+ * @brief Renders a 1D HistogramView into a binary-safe byte vector.
+ */
+inline Result<std::vector<uint8_t>> PlotBuffer(
+    const HistogramView& h, const PlotOptions& opts = {}) noexcept {
+  if (!h.is_valid()) {
+    return Status(StatusCode::kInvalidArgument);
+  }
+  std::vector<histo_annotation_t> c_anns;
+  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+  uint8_t* buf = nullptr;
+  size_t len = 0;
+  histo_status_t st = histo_plot_1d_buffer(h.c_handle(), &c_opts, &buf, &len);
+  if (st != HISTO_OK || !buf) {
+    return Status(st);
+  }
+  std::vector<uint8_t> result(buf, buf + len);
+  histo_free_buffer(buf);
+  return result;
+}
+
+/**
+ * @brief Renders an owning 1D Histogram into a binary-safe byte vector.
+ */
+inline Result<std::vector<uint8_t>> PlotBuffer(
+    const Histogram& h, const PlotOptions& opts = {}) noexcept {
+  return PlotBuffer(h.view(), opts);
+}
+
+/**
+ * @brief Renders a 2D Histogram2DView into a binary-safe byte vector.
+ */
+inline Result<std::vector<uint8_t>> PlotBuffer(
+    const Histogram2DView& h, const PlotOptions& opts = {}) noexcept {
+  if (!h.is_valid()) {
+    return Status(StatusCode::kInvalidArgument);
+  }
+  std::vector<histo_annotation_t> c_anns;
+  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+  uint8_t* buf = nullptr;
+  size_t len = 0;
+  histo_status_t st = histo_plot_2d_buffer(h.c_handle(), &c_opts, &buf, &len);
+  if (st != HISTO_OK || !buf) {
+    return Status(st);
+  }
+  std::vector<uint8_t> result(buf, buf + len);
+  histo_free_buffer(buf);
+  return result;
+}
+
+/**
+ * @brief Renders an owning 2D Histogram2D into a binary-safe byte vector.
+ */
+inline Result<std::vector<uint8_t>> PlotBuffer(
+    const Histogram2D& h, const PlotOptions& opts = {}) noexcept {
+  return PlotBuffer(h.view(), opts);
 }
 
 }  // namespace libhisto
