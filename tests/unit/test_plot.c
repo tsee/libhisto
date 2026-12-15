@@ -6,7 +6,9 @@
 #include "histo/histo.h"
 #include "histo/histo2d.h"
 #include "histo/plot.h"
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void setUp(void) {}
@@ -177,11 +179,119 @@ void test_plot_2d_and_errors(void) {
     histo2d_destroy(h2);
 }
 
+typedef struct {
+    char  *data;
+    size_t len;
+    histo_status_t status_to_return;
+} test_sink_ctx_t;
+
+static histo_status_t test_sink_write(const void *data, size_t len, void *user_data) {
+    test_sink_ctx_t *ctx = (test_sink_ctx_t *)user_data;
+    if (ctx->status_to_return != HISTO_OK) {
+        return ctx->status_to_return;
+    }
+    ctx->data = (char *)malloc(len + 1);
+    if (!ctx->data) return HISTO_ERR_NOMEM;
+    memcpy(ctx->data, data, len);
+    ctx->data[len] = '\0';
+    ctx->len = len;
+    return HISTO_OK;
+}
+
+void test_plot_buffer_sink_and_abi_extensibility(void) {
+    TEST_ASSERT_EQUAL_INT(HISTO_PLOT_FORMAT_TERMINAL, histo_plot_format_from_name(NULL));
+    TEST_ASSERT_EQUAL_INT(HISTO_PLOT_FORMAT_TERMINAL, histo_plot_format_from_name("terminal"));
+    TEST_ASSERT_EQUAL_INT(HISTO_PLOT_FORMAT_TERMINAL, histo_plot_format_from_name("ANSI"));
+    TEST_ASSERT_EQUAL_STRING("terminal", histo_plot_format_name(HISTO_PLOT_FORMAT_TERMINAL));
+    TEST_ASSERT_EQUAL_STRING("unknown", histo_plot_format_name((histo_plot_format_t)99));
+    TEST_ASSERT_TRUE(histo_plot_format_is_supported(HISTO_PLOT_FORMAT_TERMINAL));
+    TEST_ASSERT_FALSE(histo_plot_format_is_supported((histo_plot_format_t)99));
+
+    histo_t *h = histo_create_uniform(4, 0.0, 4.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill(h, 1.0);
+    histo_fill(h, 2.0);
+
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.title = "Buffer Test";
+    opts.x_label = "X";
+    opts.y_label = "Count";
+    opts.height = 24;
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_buffer(h, &opts, &buf, &len));
+    TEST_ASSERT_NOT_NULL(buf);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT((unsigned int)strlen((const char *)buf), (unsigned int)len);
+    TEST_ASSERT_EQUAL_INT('\0', buf[len]);
+
+    /* Sink produces byte-identical output */
+    test_sink_ctx_t sink = {NULL, 0, HISTO_OK};
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_to_sink(h, &opts, test_sink_write, &sink));
+    TEST_ASSERT_EQUAL_UINT((unsigned int)len, (unsigned int)sink.len);
+    TEST_ASSERT_EQUAL_MEMORY(buf, sink.data, len);
+    free(sink.data);
+    histo_free_buffer(buf);
+
+    /* Sink propagates callback error */
+    test_sink_ctx_t err_sink = {NULL, 0, HISTO_ERR_NOMEM};
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_NOMEM, histo_plot_1d_to_sink(h, &opts, test_sink_write, &err_sink));
+
+    /* NULL checks */
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(NULL, NULL, &buf, &len));
+    TEST_ASSERT_NULL(buf);
+    TEST_ASSERT_EQUAL_UINT(0U, (unsigned int)len);
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, NULL, NULL, &len));
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_to_sink(h, NULL, NULL, NULL));
+
+    /* Unsupported format rejected */
+    opts = histo_plot_default_options();
+    opts.format = (histo_plot_format_t)99;
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
+
+    /* Prefix struct_size ABI compatibility: older caller struct smaller than current */
+    opts = histo_plot_default_options();
+    opts.struct_size = (uint32_t)offsetof(histo_plot_options_t, format);
+    opts.format = (histo_plot_format_t)99; /* Outside prefix -> ignored, defaults to TERMINAL */
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_buffer(h, &opts, &buf, &len));
+    TEST_ASSERT_NOT_NULL(buf);
+    histo_free_buffer(buf);
+
+    /* Too-small or too-large struct_size rejected */
+    opts.struct_size = 1;
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
+    opts.struct_size = (uint32_t)(sizeof(histo_plot_options_t) + 8);
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
+
+    /* 2D buffer and sink */
+    histo2d_t *h2 = histo2d_create_uniform(3, 0.0, 3.0, 3, 0.0, 3.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h2);
+    histo2d_fill(h2, 1.5, 1.5);
+    opts = histo_plot_default_options();
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_buffer(h2, &opts, &buf, &len));
+    TEST_ASSERT_NOT_NULL(buf);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_INT('\0', buf[len]);
+
+    test_sink_ctx_t sink2d = {NULL, 0, HISTO_OK};
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_to_sink(h2, &opts, test_sink_write, &sink2d));
+    TEST_ASSERT_EQUAL_UINT((unsigned int)len, (unsigned int)sink2d.len);
+    TEST_ASSERT_EQUAL_MEMORY(buf, sink2d.data, len);
+    free(sink2d.data);
+    histo_free_buffer(buf);
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_2d_to_sink(h2, NULL, NULL, NULL));
+
+    histo2d_destroy(h2);
+    histo_destroy(h);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_plot_defaults_and_styles);
     RUN_TEST(test_plot_1d_styles_and_options);
     RUN_TEST(test_plot_1d_annotations_and_modes);
     RUN_TEST(test_plot_2d_and_errors);
+    RUN_TEST(test_plot_buffer_sink_and_abi_extensibility);
     return UNITY_END();
 }

@@ -100,14 +100,24 @@ static int plot_strcasecmp(const char *a, const char *b) {
 static bool validate_plot_options(const histo_plot_options_t *opts, histo_plot_options_t *resolved) {
     *resolved = histo_plot_default_options();
     if (!opts) return true;
-    if (opts->struct_size != 0 && opts->struct_size != sizeof(histo_plot_options_t)) {
+    if (opts->struct_size == 0) {
+        *resolved = *opts;
+        resolved->struct_size = (uint32_t)sizeof(histo_plot_options_t);
+    } else if (opts->struct_size < sizeof(uint32_t) || opts->struct_size > sizeof(histo_plot_options_t)) {
+        return false;
+    } else {
+        memcpy(resolved, opts, opts->struct_size);
+        resolved->struct_size = (uint32_t)sizeof(histo_plot_options_t);
+    }
+    if (resolved->num_annotations > 0 && !resolved->annotations) {
         return false;
     }
-    if (opts->num_annotations > 0 && !opts->annotations) {
+    if (!histo_plot_format_is_supported(resolved->format)) {
         return false;
     }
-    *resolved = *opts;
-    if (resolved->width <= 0) resolved->width = 80;
+    if (resolved->format == HISTO_PLOT_FORMAT_TERMINAL && resolved->width <= 0) {
+        resolved->width = 80;
+    }
     return true;
 }
 
@@ -117,6 +127,28 @@ histo_plot_style_t histo_plot_style_from_name(const char *name) {
     if (plot_strcasecmp(name, "shaded") == 0) return HISTO_PLOT_STYLE_SHADED;
     if (plot_strcasecmp(name, "sparkline") == 0) return HISTO_PLOT_STYLE_SPARKLINE;
     return HISTO_PLOT_STYLE_BLOCKS;
+}
+
+histo_plot_format_t histo_plot_format_from_name(const char *name) {
+    if (!name || !*name) return HISTO_PLOT_FORMAT_TERMINAL;
+    if (plot_strcasecmp(name, "terminal") == 0 ||
+        plot_strcasecmp(name, "ansi") == 0 ||
+        plot_strcasecmp(name, "console") == 0 ||
+        plot_strcasecmp(name, "text") == 0) {
+        return HISTO_PLOT_FORMAT_TERMINAL;
+    }
+    return HISTO_PLOT_FORMAT_TERMINAL;
+}
+
+const char* histo_plot_format_name(histo_plot_format_t fmt) {
+    switch (fmt) {
+        case HISTO_PLOT_FORMAT_TERMINAL: return "terminal";
+        default:                         return "unknown";
+    }
+}
+
+bool histo_plot_format_is_supported(histo_plot_format_t fmt) {
+    return fmt == HISTO_PLOT_FORMAT_TERMINAL;
 }
 
 histo_plot_options_t histo_plot_default_options(void) {
@@ -133,6 +165,10 @@ histo_plot_options_t histo_plot_default_options(void) {
     opts.stats_mode = HISTO_STATS_DEFAULT;
     opts.annotations = NULL;
     opts.num_annotations = 0;
+    opts.format = HISTO_PLOT_FORMAT_TERMINAL;
+    opts.height = 0;
+    opts.x_label = NULL;
+    opts.y_label = NULL;
     return opts;
 }
 
@@ -619,9 +655,12 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
     }
 }
 
-histo_status_t histo_plot_1d_string(const histo_t *h, const histo_plot_options_t *opts, char **out_str) {
-    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
-    *out_str = NULL;
+histo_status_t histo_plot_1d_buffer(const histo_t *h, const histo_plot_options_t *opts,
+                                    uint8_t **out_buf, size_t *out_len) {
+    if (!out_buf || !out_len) return HISTO_ERR_INVALID_ARG;
+    *out_buf = NULL;
+    *out_len = 0;
+    if (!h) return HISTO_ERR_INVALID_ARG;
 
     histo_plot_options_t resolved;
     if (!validate_plot_options(opts, &resolved)) {
@@ -642,26 +681,55 @@ histo_status_t histo_plot_1d_string(const histo_t *h, const histo_plot_options_t
         free(sb.data);
         return HISTO_ERR_NOMEM;
     }
-    *out_str = sb.data;
+    *out_buf = (uint8_t *)sb.data;
+    *out_len = sb.len;
     return HISTO_OK;
+}
+
+histo_status_t histo_plot_1d_string(const histo_t *h, const histo_plot_options_t *opts, char **out_str) {
+    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
+    *out_str = NULL;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_1d_buffer(h, opts, &buf, &len);
+    if (st != HISTO_OK) return st;
+    *out_str = (char *)buf;
+    return HISTO_OK;
+}
+
+histo_status_t histo_plot_1d_to_sink(const histo_t *h, const histo_plot_options_t *opts,
+                                     histo_plot_write_fn write_fn, void *user_data) {
+    if (!h || !write_fn) return HISTO_ERR_INVALID_ARG;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_1d_buffer(h, opts, &buf, &len);
+    if (st != HISTO_OK) return st;
+    if (buf && len > 0) {
+        st = write_fn(buf, len, user_data);
+    }
+    histo_free_buffer(buf);
+    return st;
 }
 
 histo_status_t histo_plot_1d(const histo_t *h, const histo_plot_options_t *opts, FILE *out) {
     if (!h || !out) return HISTO_ERR_INVALID_ARG;
-    char *rendered = NULL;
-    histo_status_t st = histo_plot_1d_string(h, opts, &rendered);
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_1d_buffer(h, opts, &buf, &len);
     if (st != HISTO_OK) return st;
-    if (rendered) {
-        size_t len = strlen(rendered);
-        if (len > 0) fwrite(rendered, 1, len, out);
-        histo_free_buffer(rendered);
+    if (buf) {
+        if (len > 0) fwrite(buf, 1, len, out);
+        histo_free_buffer(buf);
     }
     return HISTO_OK;
 }
 
-histo_status_t histo_plot_2d_string(const histo2d_t *h, const histo_plot_options_t *opts, char **out_str) {
-    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
-    *out_str = NULL;
+histo_status_t histo_plot_2d_buffer(const histo2d_t *h, const histo_plot_options_t *opts,
+                                    uint8_t **out_buf, size_t *out_len) {
+    if (!out_buf || !out_len) return HISTO_ERR_INVALID_ARG;
+    *out_buf = NULL;
+    *out_len = 0;
+    if (!h) return HISTO_ERR_INVALID_ARG;
 
     histo_plot_options_t resolved;
     if (!validate_plot_options(opts, &resolved)) {
@@ -678,19 +746,45 @@ histo_status_t histo_plot_2d_string(const histo2d_t *h, const histo_plot_options
         free(sb.data);
         return HISTO_ERR_NOMEM;
     }
-    *out_str = sb.data;
+    *out_buf = (uint8_t *)sb.data;
+    *out_len = sb.len;
     return HISTO_OK;
+}
+
+histo_status_t histo_plot_2d_string(const histo2d_t *h, const histo_plot_options_t *opts, char **out_str) {
+    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
+    *out_str = NULL;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_2d_buffer(h, opts, &buf, &len);
+    if (st != HISTO_OK) return st;
+    *out_str = (char *)buf;
+    return HISTO_OK;
+}
+
+histo_status_t histo_plot_2d_to_sink(const histo2d_t *h, const histo_plot_options_t *opts,
+                                     histo_plot_write_fn write_fn, void *user_data) {
+    if (!h || !write_fn) return HISTO_ERR_INVALID_ARG;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_2d_buffer(h, opts, &buf, &len);
+    if (st != HISTO_OK) return st;
+    if (buf && len > 0) {
+        st = write_fn(buf, len, user_data);
+    }
+    histo_free_buffer(buf);
+    return st;
 }
 
 histo_status_t histo_plot_2d(const histo2d_t *h, const histo_plot_options_t *opts, FILE *out) {
     if (!h || !out) return HISTO_ERR_INVALID_ARG;
-    char *rendered = NULL;
-    histo_status_t st = histo_plot_2d_string(h, opts, &rendered);
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    histo_status_t st = histo_plot_2d_buffer(h, opts, &buf, &len);
     if (st != HISTO_OK) return st;
-    if (rendered) {
-        size_t len = strlen(rendered);
-        if (len > 0) fwrite(rendered, 1, len, out);
-        histo_free_buffer(rendered);
+    if (buf) {
+        if (len > 0) fwrite(buf, 1, len, out);
+        histo_free_buffer(buf);
     }
     return HISTO_OK;
 }
