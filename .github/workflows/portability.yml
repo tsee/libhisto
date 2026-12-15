@@ -76,7 +76,7 @@ jobs:
   # =========================================================================
   macos-native:
     name: macOS ARM64 (${{ matrix.build_type }})
-    runs-on: macos-14
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
