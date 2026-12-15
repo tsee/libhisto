@@ -1798,7 +1798,9 @@ histo_status_t histo_top_render_frame_1d(const histo_t *h, const histo_top_optio
     tui_frame_init(&frame, 16384);
     if (!frame.buf) return HISTO_ERR_NOMEM;
 
+    histo_mutex_init(&eng.mutex);
     tui_compose_frame(&frame, &eng, &st, h, NULL, cols, rows, &resolved);
+    histo_mutex_destroy(&eng.mutex);
 
     char *copy = (char *)malloc(frame.len + 1);
     if (!copy) {
@@ -1841,7 +1843,9 @@ histo_status_t histo_top_render_frame_2d(const histo2d_t *h, const histo_top_opt
     tui_frame_init(&frame, 16384);
     if (!frame.buf) return HISTO_ERR_NOMEM;
 
+    histo_mutex_init(&eng.mutex);
     tui_compose_frame(&frame, &eng, &st, NULL, h, cols, rows, &resolved);
+    histo_mutex_destroy(&eng.mutex);
 
     char *copy = (char *)malloc(frame.len + 1);
     if (!copy) {
