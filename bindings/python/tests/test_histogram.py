@@ -148,6 +148,19 @@ class TestHistogram(unittest.TestCase):
         out_top = histo.plot(h, style="unicode", color=False, show=False)
         self.assertTrue(len(out_top) > 0)
 
+        # Annotations and stats_mode
+        out_ann = h.plot(
+            style="ascii",
+            color=False,
+            show=False,
+            title="API Latency",
+            stats_mode="replace",
+            annotations=[("p99.9", "42.1ms"), ("QPS", "12k/s")],
+        )
+        self.assertIn("API Latency", out_ann)
+        self.assertIn("p99.9: 42.1ms", out_ann)
+        self.assertNotIn("Mean:", out_ann)
+
         # Palettes constant
         self.assertEqual(len(histo.PALETTES), 8)
         self.assertIn("viridis", histo.PALETTES)

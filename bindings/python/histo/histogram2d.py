@@ -738,49 +738,40 @@ class Histogram2D:
         height: Optional[int] = None,
         log: bool = False,
         show: bool = True,
+        title: Optional[str] = None,
+        stats_mode: str = "default",
+        annotations: Optional[Any] = None,
     ) -> str:
         """
-        Render terminal visualization (2D heatmap) of the bivariate histogram.
+        Render terminal visualization (2D heatmap) using the direct C plotting API.
         """
-        import tempfile
-        import os
         import sys
-        import histo.cli as cli
+        import shutil
 
-        args = ["plot"]
-        if style:
-            args.append(f"--style={style}")
-        if color is True:
-            args.append("--color=always")
-        elif color is False:
-            args.append("--color=never")
-        elif isinstance(color, str):
-            args.append(f"--color={color}")
-        if palette:
-            args.append(f"--palette={palette}")
-        if width is not None:
-            args.append(f"-w={width}")
-        if height is not None:
-            args.append(f"-H={height}")
-        if log:
-            args.append("-l")
+        _ = height
+        if color is True or color == "always":
+            use_color = True
+        elif color is False or color == "never":
+            use_color = False
+        else:
+            use_color = bool(show and sys.stdout.isatty())
 
-        with tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w") as tf:
-            tf.write(self.to_json())
-            tf_path = tf.name
+        eff_width = width if width is not None else shutil.get_terminal_size((80, 24)).columns
 
-        try:
-            args.append(tf_path)
-            code, out, err = cli.run(*args)
-            if code != 0 and err:
-                raise RuntimeError(f"histo plot failed: {err}")
-            if show and out:
-                sys.stdout.write(out)
-                sys.stdout.flush()
-            return out
-        finally:
-            if os.path.exists(tf_path):
-                os.remove(tf_path)
+        out = self._raw.plot(
+            width=eff_width,
+            style=style or "blocks",
+            palette=palette or "viridis",
+            use_color=use_color,
+            log_scale=bool(log),
+            title=title,
+            stats_mode=stats_mode or "default",
+            annotations=annotations,
+        )
+        if show and out:
+            sys.stdout.write(out)
+            sys.stdout.flush()
+        return out
 
     def __repr__(self) -> str:
         return (

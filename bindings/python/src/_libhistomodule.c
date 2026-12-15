@@ -13,6 +13,7 @@
 #include "histo/fit.h"
 #include "histo/kde.h"
 #include "histo/sketch.h"
+#include "histo/plot.h"
 #include "histo/cli.h"
 #include "histo/version.h"
 #include "histo/types.h"
@@ -1170,6 +1171,138 @@ static PyObject *Histo1D_fit_custom(Histo1DObject *self, PyObject *args, PyObjec
     return FitResult_new_from_ptr(res);
 }
 
+static histo_stats_mode_t parse_stats_mode_str(const char *s) {
+    if (!s || !*s) return HISTO_STATS_DEFAULT;
+    if (strcmp(s, "none") == 0) return HISTO_STATS_NONE;
+    if (strcmp(s, "augment") == 0) return HISTO_STATS_AUGMENT;
+    if (strcmp(s, "replace") == 0) return HISTO_STATS_REPLACE;
+    return HISTO_STATS_DEFAULT;
+}
+
+static int build_py_plot_options(PyObject *args, PyObject *kwds,
+                                 histo_plot_options_t *opts,
+                                 histo_annotation_t **out_anns,
+                                 PyObject ***out_refs,
+                                 size_t *out_ref_count) {
+    static char *kwlist[] = {
+        "width", "style", "palette", "use_color", "log_scale",
+        "show_errors", "title", "stats_mode", "annotations", NULL
+    };
+    int width = 80;
+    const char *style_str = "blocks";
+    const char *pal_str = "viridis";
+    int use_color = 0;
+    int log_scale = 0;
+    int show_errors = 0;
+    const char *title = NULL;
+    const char *stats_mode_str = "default";
+    PyObject *ann_obj = Py_None;
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|isspppzsO", kwlist,
+                                     &width, &style_str, &pal_str,
+                                     &use_color, &log_scale, &show_errors,
+                                     &title, &stats_mode_str, &ann_obj)) {
+        return -1;
+    }
+
+    *opts = histo_plot_default_options();
+    opts->width = width;
+    opts->style = histo_plot_style_from_name(style_str);
+    opts->palette = histo_palette_from_name(pal_str);
+    opts->use_color = (use_color != 0);
+    opts->log_scale = (log_scale != 0);
+    opts->show_errors = (show_errors != 0);
+    opts->title = title;
+    opts->stats_mode = parse_stats_mode_str(stats_mode_str);
+    *out_anns = NULL;
+    *out_refs = NULL;
+    *out_ref_count = 0;
+
+    if (ann_obj != Py_None) {
+        PyObject *items_seq = NULL;
+        if (PyDict_Check(ann_obj)) {
+            items_seq = PyDict_Items(ann_obj);
+        } else {
+            items_seq = PySequence_Fast(ann_obj, "annotations must be a dict or sequence of (key, value) pairs");
+        }
+        if (!items_seq) return -1;
+
+        Py_ssize_t n = PySequence_Fast_GET_SIZE(items_seq);
+        if (n > 0) {
+            histo_annotation_t *anns = (histo_annotation_t *)calloc((size_t)n, sizeof(histo_annotation_t));
+            PyObject **refs = (PyObject **)calloc((size_t)n * 2, sizeof(PyObject *));
+            if (!anns || !refs) {
+                free(anns);
+                free(refs);
+                Py_DECREF(items_seq);
+                PyErr_NoMemory();
+                return -1;
+            }
+            size_t ref_idx = 0;
+            for (Py_ssize_t i = 0; i < n; ++i) {
+                PyObject *pair = PySequence_Fast_GET_ITEM(items_seq, i);
+                PyObject *pair_fast = PySequence_Fast(pair, "each annotation must be a (key, value) pair");
+                if (!pair_fast || PySequence_Fast_GET_SIZE(pair_fast) != 2) {
+                    Py_XDECREF(pair_fast);
+                    for (size_t r = 0; r < ref_idx; ++r) Py_DECREF(refs[r]);
+                    free(anns);
+                    free(refs);
+                    Py_DECREF(items_seq);
+                    PyErr_SetString(PyExc_ValueError, "each annotation must have 2 elements (key, value)");
+                    return -1;
+                }
+                PyObject *k_str = PyObject_Str(PySequence_Fast_GET_ITEM(pair_fast, 0));
+                PyObject *v_str = PyObject_Str(PySequence_Fast_GET_ITEM(pair_fast, 1));
+                Py_DECREF(pair_fast);
+                if (!k_str || !v_str) {
+                    Py_XDECREF(k_str);
+                    Py_XDECREF(v_str);
+                    for (size_t r = 0; r < ref_idx; ++r) Py_DECREF(refs[r]);
+                    free(anns);
+                    free(refs);
+                    Py_DECREF(items_seq);
+                    return -1;
+                }
+                refs[ref_idx++] = k_str;
+                refs[ref_idx++] = v_str;
+                anns[i].key = PyUnicode_AsUTF8(k_str);
+                anns[i].value = PyUnicode_AsUTF8(v_str);
+            }
+            opts->annotations = anns;
+            opts->num_annotations = (size_t)n;
+            *out_anns = anns;
+            *out_refs = refs;
+            *out_ref_count = ref_idx;
+        }
+        Py_DECREF(items_seq);
+    }
+    return 0;
+}
+
+static PyObject *Histo1D_plot(Histo1DObject *self, PyObject *args, PyObject *kwds) {
+    if (!self->h) { PyErr_SetString(PyExc_RuntimeError, "Invalid handle"); return NULL; }
+    histo_plot_options_t opts;
+    histo_annotation_t *anns = NULL;
+    PyObject **refs = NULL;
+    size_t ref_count = 0;
+    if (build_py_plot_options(args, kwds, &opts, &anns, &refs, &ref_count) < 0) return NULL;
+
+    char *out_str = NULL;
+    histo_status_t st = histo_plot_1d_string(self->h, &opts, &out_str);
+
+    for (size_t r = 0; r < ref_count; ++r) Py_DECREF(refs[r]);
+    free(refs);
+    free(anns);
+
+    if (st != HISTO_OK || !out_str) {
+        set_histo_error(st, NULL);
+        return NULL;
+    }
+    PyObject *res = PyUnicode_FromString(out_str);
+    histo_free_buffer(out_str);
+    return res;
+}
+
 static PyMethodDef Histo1D_methods[] = {
     {"create_uniform", (PyCFunction)(void(*)(void))Histo1D_create_uniform, METH_VARARGS | METH_KEYWORDS | METH_CLASS, "Create uniform 1D histogram"},
     {"create_variable", (PyCFunction)(void(*)(void))Histo1D_create_variable, METH_VARARGS | METH_KEYWORDS | METH_CLASS, "Create variable 1D histogram"},
@@ -1212,6 +1345,7 @@ static PyMethodDef Histo1D_methods[] = {
     {"serialize_json", (PyCFunction)(void(*)(void))Histo1D_serialize_json, METH_NOARGS, "Serialize to JSON string"},
     {"fit_builtin", (PyCFunction)(void(*)(void))Histo1D_fit_builtin, METH_VARARGS | METH_KEYWORDS, "Fit built-in model"},
     {"fit_custom", (PyCFunction)(void(*)(void))Histo1D_fit_custom, METH_VARARGS | METH_KEYWORDS, "Fit custom python callback model"},
+    {"plot", (PyCFunction)(void(*)(void))Histo1D_plot, METH_VARARGS | METH_KEYWORDS, "Render console plot string"},
     {NULL, NULL, 0, NULL}
 };
 
@@ -1800,6 +1934,30 @@ static PyObject *Histo2D_serialize_json(Histo2DObject *self, PyObject *Py_UNUSED
     return res;
 }
 
+static PyObject *Histo2D_plot(Histo2DObject *self, PyObject *args, PyObject *kwds) {
+    if (!self->h2d) { PyErr_SetString(PyExc_RuntimeError, "Invalid handle"); return NULL; }
+    histo_plot_options_t opts;
+    histo_annotation_t *anns = NULL;
+    PyObject **refs = NULL;
+    size_t ref_count = 0;
+    if (build_py_plot_options(args, kwds, &opts, &anns, &refs, &ref_count) < 0) return NULL;
+
+    char *out_str = NULL;
+    histo_status_t st = histo_plot_2d_string(self->h2d, &opts, &out_str);
+
+    for (size_t r = 0; r < ref_count; ++r) Py_DECREF(refs[r]);
+    free(refs);
+    free(anns);
+
+    if (st != HISTO_OK || !out_str) {
+        set_histo_error(st, NULL);
+        return NULL;
+    }
+    PyObject *res = PyUnicode_FromString(out_str);
+    histo_free_buffer(out_str);
+    return res;
+}
+
 static PyMethodDef Histo2D_methods[] = {
     {"create_uniform", (PyCFunction)(void(*)(void))Histo2D_create_uniform, METH_VARARGS | METH_KEYWORDS | METH_CLASS, "Create uniform 2D histogram"},
     {"create_variable", (PyCFunction)(void(*)(void))Histo2D_create_variable, METH_VARARGS | METH_KEYWORDS | METH_CLASS, "Create variable 2D histogram"},
@@ -1836,6 +1994,7 @@ static PyMethodDef Histo2D_methods[] = {
     {"clone", (PyCFunction)(void(*)(void))Histo2D_clone, METH_VARARGS | METH_KEYWORDS, "Clone 2D histogram"},
     {"serialize_binary", (PyCFunction)(void(*)(void))Histo2D_serialize_binary, METH_NOARGS, "Serialize to binary bytes"},
     {"serialize_json", (PyCFunction)(void(*)(void))Histo2D_serialize_json, METH_NOARGS, "Serialize to JSON"},
+    {"plot", (PyCFunction)(void(*)(void))Histo2D_plot, METH_VARARGS | METH_KEYWORDS, "Render 2D console heatmap string"},
     {NULL, NULL, 0, NULL}
 };
 

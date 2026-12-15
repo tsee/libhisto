@@ -148,6 +148,16 @@ class TestHistogram2D(unittest.TestCase):
         out = h2.plot(palette="turbo", color=False, show=False)
         self.assertTrue(len(out) > 0)
 
+        out_ann = h2.plot(
+            color=False,
+            show=False,
+            title="2D Latency",
+            stats_mode="augment",
+            annotations={"Corr": "0.99"},
+        )
+        self.assertIn("2D Latency", out_ann)
+        self.assertIn("Corr: 0.99", out_ann)
+
 
 if __name__ == "__main__":
     unittest.main()

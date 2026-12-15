@@ -830,59 +830,42 @@ class Histogram:
         kde: bool = False,
         cdf: bool = False,
         show: bool = True,
+        title: Optional[str] = None,
+        stats_mode: str = "default",
+        annotations: Optional[Any] = None,
     ) -> str:
         """
-        Render terminal visualization of the histogram.
+        Render terminal visualization of the histogram using the direct C plotting API.
         """
-        import tempfile
-        import os
         import sys
-        import histo.cli as cli
+        import shutil
 
-        args = ["plot"]
-        if style:
-            args.append(f"--style={style}")
-        if color is True:
-            args.append("--color=always")
-        elif color is False:
-            args.append("--color=never")
-        elif isinstance(color, str):
-            args.append(f"--color={color}")
-        if palette:
-            args.append(f"--palette={palette}")
-        if sparkline:
-            args.append("-S")
-        if width is not None:
-            args.append(f"-w={width}")
-        if height is not None:
-            args.append(f"-H={height}")
-        if log:
-            args.append("-l")
-        if errors:
-            args.append("-e")
-        if fit:
-            args.append(f"--fit={fit}")
-        if kde:
-            args.append("--kde")
-        if cdf:
-            args.append("--cdf")
+        _ = (height, fit, kde, cdf)
+        if color is True or color == "always":
+            use_color = True
+        elif color is False or color == "never":
+            use_color = False
+        else:
+            use_color = bool(show and sys.stdout.isatty())
 
-        with tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w") as tf:
-            tf.write(self.to_json())
-            tf_path = tf.name
+        eff_width = width if width is not None else shutil.get_terminal_size((80, 24)).columns
+        eff_style = "sparkline" if sparkline else (style or "blocks")
 
-        try:
-            args.append(tf_path)
-            code, out, err = cli.run(*args)
-            if code != 0 and err:
-                raise RuntimeError(f"histo plot failed: {err}")
-            if show and out:
-                sys.stdout.write(out)
-                sys.stdout.flush()
-            return out
-        finally:
-            if os.path.exists(tf_path):
-                os.remove(tf_path)
+        out = self._raw.plot(
+            width=eff_width,
+            style=eff_style,
+            palette=palette or "viridis",
+            use_color=use_color,
+            log_scale=bool(log),
+            show_errors=bool(errors),
+            title=title,
+            stats_mode=stats_mode or "default",
+            annotations=annotations,
+        )
+        if show and out:
+            sys.stdout.write(out)
+            sys.stdout.flush()
+        return out
 
     def sparkline(self, color: Optional[Union[bool, str]] = None, show: bool = True) -> str:
         """Render a single-line Unicode sparkline summary."""
