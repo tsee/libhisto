@@ -591,6 +591,8 @@ int main(void) {
 }
 ```
 
+`histo_plot_options_t` also provides forward-compatible fields (`format` via `histo_plot_format_t`, `height`, `x_label`, `y_label`) guarded by `struct_size`, alongside binary-safe `histo_plot_1d_buffer()` / `histo_plot_2d_buffer()` and streaming callback `histo_plot_1d_to_sink()` / `histo_plot_2d_to_sink()` entry points for future vector, image, and GUI output targets.
+
 ---
 
 ## 8. Building & Installation
