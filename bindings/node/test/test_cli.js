@@ -5,7 +5,30 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { cli, VERSION } = require('../index.js');
+const { cli, Histogram, Histogram2D, VERSION } = require('../index.js');
+
+test('Direct C Plot API on Histogram and Histogram2D', () => {
+  const h = new Histogram(5, 0, 10);
+  h.fillMany([1, 3, 5, 7]);
+  const out = h.plot({
+    style: 'ascii',
+    useColor: false,
+    title: 'Node Plot',
+    statsMode: 'replace',
+    annotations: [['p99.9', '42.1ms'], ['QPS', '12k']],
+  });
+  assert.ok(out.includes('Node Plot'));
+  assert.ok(out.includes('p99.9: 42.1ms'));
+  assert.ok(!out.includes('Mean:'));
+
+  const spk = h.sparkline({ useColor: false });
+  assert.ok(spk.length > 0);
+
+  const h2 = Histogram2D.uniform(4, 0, 4, 4, 0, 4);
+  h2.fill(1.5, 2.5);
+  const out2d = h2.plot({ title: 'Node 2D', useColor: false });
+  assert.ok(out2d.includes('Node 2D'));
+});
 
 test('CLI - Help and Version', () => {
   const resHelp = cli.run('--help');

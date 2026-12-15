@@ -259,6 +259,19 @@ export class Histogram {
 
   serializeBinary(): Buffer;
   serializeJson(): string;
+  plot(options?: {
+    width?: number;
+    style?: 'blocks' | 'unicode' | 'ascii' | 'shaded' | 'sparkline';
+    palette?: string;
+    useColor?: boolean;
+    logScale?: boolean;
+    showErrors?: boolean;
+    title?: string;
+    statsMode?: 'default' | 'none' | 'augment' | 'replace';
+    annotations?: Array<[string, string] | { key: string; value: string }>;
+    show?: boolean;
+  }): string;
+  sparkline(options?: { useColor?: boolean; logScale?: boolean; statsMode?: 'default' | 'none' | 'augment' | 'replace'; annotations?: Array<[string, string] | { key: string; value: string }>; show?: boolean }): string;
 
   binContents(): Float64Array;
   binErrors(): Float64Array;
@@ -340,6 +353,18 @@ export class Histogram2D {
 
   serializeBinary(): Buffer;
   serializeJson(): string;
+  plot(options?: {
+    width?: number;
+    style?: 'blocks' | 'unicode' | 'ascii' | 'shaded' | 'sparkline';
+    palette?: string;
+    useColor?: boolean;
+    logScale?: boolean;
+    showErrors?: boolean;
+    title?: string;
+    statsMode?: 'default' | 'none' | 'augment' | 'replace';
+    annotations?: Array<[string, string] | { key: string; value: string }>;
+    show?: boolean;
+  }): string;
 }
 
 /**

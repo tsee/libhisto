@@ -16,6 +16,7 @@
 #include "histo/kde.h"
 #include "histo/sketch.h"
 #include "histo/version.h"
+#include "histo/plot.h"
 #include "histo/cli.h"
 
 /* ========================================================================= */
@@ -4384,6 +4385,214 @@ static napi_value n_fit_chi2_p_value(napi_env env, napi_callback_info info) {
 /* In-Process CLI Execution Native Function                                  */
 /* ========================================================================= */
 
+static histo_stats_mode_t napi_parse_stats_mode(const char *s) {
+    if (!s || !*s) return HISTO_STATS_DEFAULT;
+    if (strcmp(s, "none") == 0) return HISTO_STATS_NONE;
+    if (strcmp(s, "augment") == 0) return HISTO_STATS_AUGMENT;
+    if (strcmp(s, "replace") == 0) return HISTO_STATS_REPLACE;
+    return HISTO_STATS_DEFAULT;
+}
+
+static char* napi_dup_str(napi_env env, napi_value val) {
+    size_t len = 0;
+    napi_value s_val;
+    if (napi_coerce_to_string(env, val, &s_val) != napi_ok) return NULL;
+    if (napi_get_value_string_utf8(env, s_val, NULL, 0, &len) != napi_ok) return NULL;
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) return NULL;
+    if (napi_get_value_string_utf8(env, s_val, buf, len + 1, &len) != napi_ok) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static bool napi_parse_plot_options(napi_env env, napi_value opt_obj,
+                                    histo_plot_options_t *opts,
+                                    char **title_buf,
+                                    histo_annotation_t **anns_out,
+                                    char ***ann_strs_out,
+                                    size_t *ann_str_count_out) {
+    *opts = histo_plot_default_options();
+    *title_buf = NULL;
+    *anns_out = NULL;
+    *ann_strs_out = NULL;
+    *ann_str_count_out = 0;
+
+    if (!opt_obj) return true;
+    napi_valuetype vt = napi_undefined;
+    if (napi_typeof(env, opt_obj, &vt) != napi_ok || vt != napi_object) return true;
+
+    bool has = false;
+    napi_value prop;
+
+    if (napi_has_named_property(env, opt_obj, "width", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "width", &prop) == napi_ok) {
+            int32_t w = 80;
+            if (napi_get_value_int32(env, prop, &w) == napi_ok) opts->width = (int)w;
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "style", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "style", &prop) == napi_ok) {
+            char *s = napi_dup_str(env, prop);
+            if (s) { opts->style = histo_plot_style_from_name(s); free(s); }
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "palette", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "palette", &prop) == napi_ok) {
+            char *s = napi_dup_str(env, prop);
+            if (s) { opts->palette = histo_palette_from_name(s); free(s); }
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "useColor", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "useColor", &prop) == napi_ok) {
+            bool b = false;
+            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->use_color = b;
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "logScale", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "logScale", &prop) == napi_ok) {
+            bool b = false;
+            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->log_scale = b;
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "showErrors", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "showErrors", &prop) == napi_ok) {
+            bool b = false;
+            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->show_errors = b;
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "title", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "title", &prop) == napi_ok) {
+            napi_valuetype tvt = napi_undefined;
+            if (napi_typeof(env, prop, &tvt) == napi_ok && tvt != napi_null && tvt != napi_undefined) {
+                *title_buf = napi_dup_str(env, prop);
+                opts->title = *title_buf;
+            }
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "statsMode", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "statsMode", &prop) == napi_ok) {
+            char *s = napi_dup_str(env, prop);
+            if (s) { opts->stats_mode = napi_parse_stats_mode(s); free(s); }
+        }
+    }
+    if (napi_has_named_property(env, opt_obj, "annotations", &has) == napi_ok && has) {
+        if (napi_get_named_property(env, opt_obj, "annotations", &prop) == napi_ok) {
+            bool is_arr = false;
+            napi_is_array(env, prop, &is_arr);
+            if (is_arr) {
+                uint32_t len = 0;
+                napi_get_array_length(env, prop, &len);
+                if (len > 0) {
+                    histo_annotation_t *anns = (histo_annotation_t *)calloc(len, sizeof(histo_annotation_t));
+                    char **strs = (char **)calloc((size_t)len * 2, sizeof(char *));
+                    if (anns && strs) {
+                        size_t sc = 0;
+                        for (uint32_t i = 0; i < len; ++i) {
+                            napi_value item;
+                            if (napi_get_element(env, prop, i, &item) != napi_ok) continue;
+                            bool item_is_arr = false;
+                            napi_is_array(env, item, &item_is_arr);
+                            napi_value kv, vv;
+                            if (item_is_arr) {
+                                if (napi_get_element(env, item, 0, &kv) != napi_ok ||
+                                    napi_get_element(env, item, 1, &vv) != napi_ok) continue;
+                            } else {
+                                if (napi_get_named_property(env, item, "key", &kv) != napi_ok ||
+                                    napi_get_named_property(env, item, "value", &vv) != napi_ok) continue;
+                            }
+                            char *ks = napi_dup_str(env, kv);
+                            char *vs = napi_dup_str(env, vv);
+                            if (ks) strs[sc++] = ks;
+                            if (vs) strs[sc++] = vs;
+                            anns[i].key = ks ? ks : "";
+                            anns[i].value = vs ? vs : "";
+                        }
+                        opts->annotations = anns;
+                        opts->num_annotations = len;
+                        *anns_out = anns;
+                        *ann_strs_out = strs;
+                        *ann_str_count_out = sc;
+                    } else {
+                        free(anns);
+                        free(strs);
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static napi_value n_histo_plot(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, args, NULL, NULL));
+    if (argc < 1) { throw_type_error(env, "histo_plot requires handle"); return NULL; }
+    HistoWrap *wrap = unwrap_histo(env, args[0]);
+    if (!wrap) return NULL;
+
+    histo_plot_options_t opts;
+    char *title_buf = NULL;
+    histo_annotation_t *anns = NULL;
+    char **ann_strs = NULL;
+    size_t ann_str_count = 0;
+    napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count);
+
+    char *out_str = NULL;
+    histo_status_t st = histo_plot_1d_string(wrap->handle, &opts, &out_str);
+
+    free(title_buf);
+    for (size_t i = 0; i < ann_str_count; ++i) free(ann_strs[i]);
+    free(ann_strs);
+    free(anns);
+
+    if (st != HISTO_OK || !out_str) {
+        throw_histo_status(env, st, "histo_plot");
+        return NULL;
+    }
+    napi_value res;
+    napi_status nst = napi_create_string_utf8(env, out_str, NAPI_AUTO_LENGTH, &res);
+    histo_free_buffer(out_str);
+    if (nst != napi_ok) return NULL;
+    return res;
+}
+
+static napi_value n_histo2d_plot(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2];
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, args, NULL, NULL));
+    if (argc < 1) { throw_type_error(env, "histo2d_plot requires handle"); return NULL; }
+    Histo2DWrap *wrap = unwrap_histo2d(env, args[0]);
+    if (!wrap) return NULL;
+
+    histo_plot_options_t opts;
+    char *title_buf = NULL;
+    histo_annotation_t *anns = NULL;
+    char **ann_strs = NULL;
+    size_t ann_str_count = 0;
+    napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count);
+
+    char *out_str = NULL;
+    histo_status_t st = histo_plot_2d_string(wrap->handle, &opts, &out_str);
+
+    free(title_buf);
+    for (size_t i = 0; i < ann_str_count; ++i) free(ann_strs[i]);
+    free(ann_strs);
+    free(anns);
+
+    if (st != HISTO_OK || !out_str) {
+        throw_histo_status(env, st, "histo2d_plot");
+        return NULL;
+    }
+    napi_value res;
+    napi_status nst = napi_create_string_utf8(env, out_str, NAPI_AUTO_LENGTH, &res);
+    histo_free_buffer(out_str);
+    if (nst != napi_ok) return NULL;
+    return res;
+}
+
 static napi_value n_cli_run(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
@@ -4765,6 +4974,8 @@ NAPI_MODULE_INIT() {
 
     /* CLI */
     EXPORT_FN("cli_run", n_cli_run);
+    EXPORT_FN("histo_plot", n_histo_plot);
+    EXPORT_FN("histo2d_plot", n_histo2d_plot);
 
     return exports;
 }

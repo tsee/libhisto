@@ -481,6 +481,22 @@ class Histogram {
     return nativeAddon.histo_serialize_json(this._native);
   }
 
+  plot(options = {}) {
+    const opts = { ...options };
+    if (opts.useColor === undefined) {
+      opts.useColor = Boolean(opts.show && process.stdout && process.stdout.isTTY);
+    }
+    const rendered = nativeAddon.histo_plot(this._native, opts);
+    if (opts.show) {
+      process.stdout.write(rendered);
+    }
+    return rendered;
+  }
+
+  sparkline(options = {}) {
+    return this.plot({ ...options, style: 'sparkline' });
+  }
+
   binContents() {
     const nb = this.nbins;
     const out = new Float64Array(nb);
@@ -777,6 +793,18 @@ class Histogram2D {
 
   serializeJson() {
     return nativeAddon.histo2d_serialize_json(this._native);
+  }
+
+  plot(options = {}) {
+    const opts = { ...options };
+    if (opts.useColor === undefined) {
+      opts.useColor = Boolean(opts.show && process.stdout && process.stdout.isTTY);
+    }
+    const rendered = nativeAddon.histo2d_plot(this._native, opts);
+    if (opts.show) {
+      process.stdout.write(rendered);
+    }
+    return rendered;
   }
 }
 
