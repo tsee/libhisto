@@ -2,21 +2,26 @@
  * Color palette mapping routines for terminal ANSI 256 and truecolor output.
  */
 
-#include "cli_palette.h"
+#include "histo/plot.h"
+#include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#if !defined(_WIN32)
-#include <strings.h>
-#else
-#ifndef strcasecmp
-#define strcasecmp _stricmp
-#endif
-#endif
-#include <math.h>
 
 typedef struct {
     double r, g, b;
 } rgb_point_t;
+
+static int palette_strcasecmp(const char *a, const char *b) {
+    while (*a && *b) {
+        int ca = tolower((unsigned char)*a);
+        int cb = tolower((unsigned char)*b);
+        if (ca != cb) return ca - cb;
+        ++a;
+        ++b;
+    }
+    return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
 
 /* --- Accurate Multi-Point Colormap Node Tables --- */
 
@@ -141,14 +146,19 @@ static void interpolate_nodes(const rgb_point_t *nodes, size_t count, double t, 
 histo_palette_t histo_palette_from_name(const char *name) {
     if (!name || !*name) return HISTO_PALETTE_VIRIDIS;
 
-    if (strcasecmp(name, "viridis") == 0) return HISTO_PALETTE_VIRIDIS;
-    if (strcasecmp(name, "plasma") == 0) return HISTO_PALETTE_PLASMA;
-    if (strcasecmp(name, "inferno") == 0) return HISTO_PALETTE_INFERNO;
-    if (strcasecmp(name, "magma") == 0) return HISTO_PALETTE_MAGMA;
-    if (strcasecmp(name, "turbo") == 0) return HISTO_PALETTE_TURBO;
-    if (strcasecmp(name, "cividis") == 0) return HISTO_PALETTE_CIVIDIS;
-    if (strcasecmp(name, "grayscale") == 0 || strcasecmp(name, "gray") == 0 || strcasecmp(name, "grey") == 0 || strcasecmp(name, "mono") == 0) return HISTO_PALETTE_GRAYSCALE;
-    if (strcasecmp(name, "rainbow") == 0 || strcasecmp(name, "spectral") == 0) return HISTO_PALETTE_RAINBOW;
+    if (palette_strcasecmp(name, "viridis") == 0) return HISTO_PALETTE_VIRIDIS;
+    if (palette_strcasecmp(name, "plasma") == 0) return HISTO_PALETTE_PLASMA;
+    if (palette_strcasecmp(name, "inferno") == 0) return HISTO_PALETTE_INFERNO;
+    if (palette_strcasecmp(name, "magma") == 0) return HISTO_PALETTE_MAGMA;
+    if (palette_strcasecmp(name, "turbo") == 0) return HISTO_PALETTE_TURBO;
+    if (palette_strcasecmp(name, "cividis") == 0) return HISTO_PALETTE_CIVIDIS;
+    if (palette_strcasecmp(name, "grayscale") == 0 || palette_strcasecmp(name, "gray") == 0 ||
+        palette_strcasecmp(name, "grey") == 0 || palette_strcasecmp(name, "mono") == 0) {
+        return HISTO_PALETTE_GRAYSCALE;
+    }
+    if (palette_strcasecmp(name, "rainbow") == 0 || palette_strcasecmp(name, "spectral") == 0) {
+        return HISTO_PALETTE_RAINBOW;
+    }
 
     return HISTO_PALETTE_VIRIDIS;
 }

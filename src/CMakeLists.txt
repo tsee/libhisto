@@ -3,6 +3,8 @@ add_library(histo
     histo2d.c
     fit.c
     kde.c
+    palette.c
+    plot.c
     simd.c
     sketch.c
     serialize.c

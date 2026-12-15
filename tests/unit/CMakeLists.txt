@@ -103,6 +103,13 @@ add_executable(test_kde
 target_link_libraries(test_kde PRIVATE histo unity)
 add_test(NAME test_kde COMMAND test_kde)
 
+# Unit Test: Console Plotting & Annotations API
+add_executable(test_plot
+    test_plot.c
+)
+target_link_libraries(test_plot PRIVATE histo unity)
+add_test(NAME test_plot COMMAND test_plot)
+
 # CLI and TUI Tool Unit Tests (only enabled when building tools)
 if(LIBHISTO_BUILD_TOOLS)
     # Unit Test: Interactive TUI Engine & Reservoir Cache
