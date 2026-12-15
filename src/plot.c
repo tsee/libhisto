@@ -395,8 +395,13 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
     if (opts->title && *opts->title) {
         char tot_str[32];
         format_weight_str(total_w, tot_str, sizeof(tot_str));
-        sb_printf(sb, "\033[1m%s\033[0m (Entries: %llu, Total Weight: %s)\n",
-                  opts->title, (unsigned long long)n_fills, tot_str);
+        if (opts->use_color) {
+            sb_printf(sb, "\033[1m%s\033[0m (Entries: %llu, Total Weight: %s)\n",
+                      opts->title, (unsigned long long)n_fills, tot_str);
+        } else {
+            sb_printf(sb, "%s (Entries: %llu, Total Weight: %s)\n",
+                      opts->title, (unsigned long long)n_fills, tot_str);
+        }
     }
 
     render_stats_box(sb, h, total_w, opts);
@@ -425,7 +430,8 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
         char count_str[64];
         format_weight_str(content, count_str, sizeof(count_str));
 
-        sb_printf(sb, "%-*s │ %*s │ ", max_bounds_len, bounds_str, max_count_len, count_str);
+        const char *sep = is_ascii ? "|" : "│";
+        sb_printf(sb, "%-*s %s %*s %s ", max_bounds_len, bounds_str, sep, max_count_len, count_str, sep);
 
         if (max_scaled <= 0.0 || content <= 0.0) {
             sb_putc(sb, '\n');
@@ -448,7 +454,7 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
                 sb_putc(sb, '#');
             }
             if (opts->show_errors && err > 0.0 && full_chars < bar_max_chars) {
-                sb_printf(sb, " ±%.2g", err);
+                sb_printf(sb, " +/-%.2g", err);
             }
         } else if (opts->style == HISTO_PLOT_STYLE_SHADED) {
             int full_chars = (int)bar_len_exact;
@@ -488,8 +494,9 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
     format_weight_str(oflow, oflow_str, sizeof(oflow_str));
     format_weight_str(total_w, tot_str, sizeof(tot_str));
 
-    sb_printf(sb, " Underflow: %s │ In-Range: %s │ Overflow: %s │ Non-Finite/NaN: %llu\n",
-              uflow_str, tot_str, oflow_str, (unsigned long long)n_nan);
+    const char *sep = is_ascii ? "|" : "│";
+    sb_printf(sb, " Underflow: %s %s In-Range: %s %s Overflow: %s %s Non-Finite/NaN: %llu\n",
+              uflow_str, sep, tot_str, sep, oflow_str, sep, (unsigned long long)n_nan);
 }
 
 static void render_1d_sparkline(histo_strbuf_t *sb, const histo_t *h, const histo_plot_options_t *opts) {
@@ -591,11 +598,15 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
     }
     if (max_content <= 0.0) max_content = 1.0;
 
+    bool is_ascii = (opts->style == HISTO_PLOT_STYLE_ASCII);
+    const char *hbar = is_ascii ? "--" : "──";
+    const char *vbar = is_ascii ? "|" : "│";
+
     if (opts->title && *opts->title) {
-        sb_printf(sb, "\n── %s ──\n", opts->title);
+        sb_printf(sb, "\n%s %s %s\n", hbar, opts->title, hbar);
     } else {
-        sb_printf(sb, "\n── 2D Histogram Heatmap (%u x %u bins, Entries: %llu, Weight: %.4g) ──\n",
-                  nx, ny, (unsigned long long)histo2d_num_entries(h), histo2d_total_weight(h));
+        sb_printf(sb, "\n%s 2D Histogram Heatmap (%u x %u bins, Entries: %llu, Weight: %.4g) %s\n",
+                  hbar, nx, ny, (unsigned long long)histo2d_num_entries(h), histo2d_total_weight(h), hbar);
     }
 
     if ((opts->stats_mode == HISTO_STATS_AUGMENT || opts->stats_mode == HISTO_STATS_REPLACE) &&
@@ -606,7 +617,7 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
     for (int iy = (int)ny - 1; iy >= 0; --iy) {
         double ymin_b = 0.0, ymax_b = 0.0, dummy_x0 = 0.0, dummy_x1 = 0.0;
         histo2d_bin_bounds(h, 0, (uint32_t)iy, &dummy_x0, &dummy_x1, &ymin_b, &ymax_b);
-        sb_printf(sb, "%7.2f │ ", 0.5 * (ymin_b + ymax_b));
+        sb_printf(sb, "%7.2f %s ", 0.5 * (ymin_b + ymax_b), vbar);
 
         for (uint32_t ix = 0; ix < nx; ++ix) {
             double c = 0.0;
@@ -624,12 +635,12 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
                 sb_printf(sb, "%c ", density[idx]);
             }
         }
-        sb_puts(sb, " │\n");
+        sb_printf(sb, " %s\n", vbar);
     }
 
-    sb_puts(sb, "        └");
-    for (uint32_t ix = 0; ix < nx; ++ix) sb_puts(sb, "──");
-    sb_puts(sb, "─┘\n");
+    sb_puts(sb, is_ascii ? "        +" : "        └");
+    for (uint32_t ix = 0; ix < nx; ++ix) sb_puts(sb, hbar);
+    sb_puts(sb, is_ascii ? "-+\n" : "─┘\n");
 
     sb_puts(sb, "         ");
     sb_printf(sb, "%-7.2f", ax.min);

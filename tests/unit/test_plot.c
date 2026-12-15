@@ -286,6 +286,71 @@ void test_plot_buffer_sink_and_abi_extensibility(void) {
     histo_destroy(h);
 }
 
+static void assert_pure_ascii_no_esc(const char *s) {
+    TEST_ASSERT_NOT_NULL(s);
+    for (size_t i = 0; s[i] != '\0'; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        TEST_ASSERT_TRUE_MESSAGE(c < 0x80, "Expected pure 7-bit ASCII without UTF-8 bytes");
+        TEST_ASSERT_TRUE_MESSAGE(c != 0x1b, "Expected no ANSI ESC sequences when use_color is false");
+    }
+}
+
+void test_plot_ascii_and_non_ansi_hygiene(void) {
+    histo_t *h = histo_create_uniform(5, 0.0, 10.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill(h, 1.5);
+    histo_fill(h, 5.5);
+    histo_fill(h, 8.5);
+
+    const histo_annotation_t anns[2] = {{"p99", "42ms"}, {"QPS", "10k"}};
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.style = HISTO_PLOT_STYLE_ASCII;
+    opts.use_color = false;
+    opts.show_errors = true;
+    opts.title = "Strict ASCII 1D";
+    opts.stats_mode = HISTO_STATS_AUGMENT;
+    opts.annotations = anns;
+    opts.num_annotations = 2;
+
+    char *out = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    assert_pure_ascii_no_esc(out);
+    TEST_ASSERT_NOT_NULL(strstr(out, "Strict ASCII 1D"));
+    histo_free_buffer(out);
+
+    /* Non-color title with BLOCKS style also emits zero ESC sequences */
+    opts.style = HISTO_PLOT_STYLE_BLOCKS;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    TEST_ASSERT_NULL(strchr(out, '\033'));
+    histo_free_buffer(out);
+
+    /* Color enabled emits bold title */
+    opts.use_color = true;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\033[1mStrict ASCII 1D\033[0m"));
+    histo_free_buffer(out);
+
+    /* 2D strict ASCII + non-ANSI */
+    histo2d_t *h2 = histo2d_create_uniform(3, 0.0, 3.0, 3, 0.0, 3.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h2);
+    histo2d_fill(h2, 1.5, 1.5);
+
+    opts = histo_plot_default_options();
+    opts.style = HISTO_PLOT_STYLE_ASCII;
+    opts.use_color = false;
+    opts.title = "Strict ASCII 2D";
+    opts.stats_mode = HISTO_STATS_AUGMENT;
+    opts.annotations = anns;
+    opts.num_annotations = 2;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_string(h2, &opts, &out));
+    assert_pure_ascii_no_esc(out);
+    TEST_ASSERT_NOT_NULL(strstr(out, "Strict ASCII 2D"));
+    histo_free_buffer(out);
+
+    histo2d_destroy(h2);
+    histo_destroy(h);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_plot_defaults_and_styles);
@@ -293,5 +358,6 @@ int main(void) {
     RUN_TEST(test_plot_1d_annotations_and_modes);
     RUN_TEST(test_plot_2d_and_errors);
     RUN_TEST(test_plot_buffer_sink_and_abi_extensibility);
+    RUN_TEST(test_plot_ascii_and_non_ansi_hygiene);
     return UNITY_END();
 }
