@@ -31,6 +31,7 @@ This document tracks active work items, planned enhancements, and development ro
 - [ ] **CLI-1**: Add `--csv-header` and column name selection for CSV batch streams in `histo-fill`.
 - [x] **CLI-2**: Interactive terminal monitoring & TUI exploration mode (`histo top` / `histo-top`).
 - [x] **CLI-3**: Multi-preset colormap & palette engine across CLI tools (`histo plot`, `histo top`) with 8 standard perceptually uniform and scientific presets (`viridis`, `plasma`, `inferno`, `magma`, `turbo`, `cividis`, `grayscale`, `rainbow`).
+- [x] **VIZ-1**: Promote console visualization (`include/histo/plot.h`, `include/histo/plot.hpp`) and interactive `histo top` (`include/histo/top.h`) to first-class C/C++ APIs with extensible `stats_mode`/`annotations` and zero-tempfile binding integration (Python, Perl, Node.js).
 - [x] **DOC-1**: Dedicated user manual for `histo top` ([`docs/top_manual.md`](top_manual.md)) and interactive CLI showcase in `README.md` and `docs/manual.md`.
 - [x] **TEST-1**: Python 3 multi-architecture and portability test harness (`test_container.py`), Makefile targets (`test-matrix-local`, `portability`), and developer manual expansion.
 - [x] **TEST-2**: Dedicated hermetic minimal C99 compiler test target (`make test-hermetic`) using clean `debian:bookworm-slim` with zero external interpreter dependencies.

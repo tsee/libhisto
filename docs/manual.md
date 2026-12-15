@@ -561,6 +561,36 @@ perl -e 'while(1) { syswrite(STDOUT, pack("d4096", map rand(), 1..4096)) }' | hi
 sudo bpftrace -e 'kprobe:vfs_read { @s[tid]=nsecs; } kretprobe:vfs_read /@s[tid]/ { printf("%d\n", (nsecs-@s[tid])/1000); delete(@s[tid]); }' | histo top --bins 50 --autorange
 ```
 
+### 7.7 Programmatic Console Plotting API (`include/histo/plot.h` & `include/histo/plot.hpp`)
+Both 1D and 2D histograms can be rendered directly to a `FILE *` or heap-allocated string in C, C++17, Python, Perl, and Node.js without invoking external subprocesses or temporary files. Custom key/value annotations can augment (`HISTO_STATS_AUGMENT`) or replace (`HISTO_STATS_REPLACE`) the built-in summary statistics box.
+
+```c
+#include <stdio.h>
+#include <histo/histo.h>
+#include <histo/plot.h>
+
+int main(void) {
+    histo_t *h = histo_create_uniform(10, 0.0, 100.0, HISTO_FLAG_NONE);
+    histo_fill(h, 25.0);
+    histo_fill(h, 55.0);
+
+    const histo_annotation_t anns[] = {
+        {"p99.9", "91.2ms"},
+        {"QPS", "12.4k/s"}
+    };
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.title = "API Latency";
+    opts.style = HISTO_PLOT_STYLE_ASCII;
+    opts.stats_mode = HISTO_STATS_AUGMENT;
+    opts.annotations = anns;
+    opts.num_annotations = 2;
+
+    histo_plot_1d(h, &opts, stdout);
+    histo_destroy(h);
+    return 0;
+}
+```
+
 ---
 
 ## 8. Building & Installation

@@ -333,6 +333,13 @@ int main(void) {
 
 ---
 
+### Programmatic Visualization APIs
+
+Terminal rendering and interactive dashboards are first-class library APIs—no temporary files or CLI subprocesses required:
+- **Core C**: [`include/histo/plot.h`](include/histo/plot.h) (`histo_plot_1d`, `histo_plot_1d_string`, `histo_plot_2d`, `histo_plot_2d_string`, `histo_palette_*`, with extensible `stats_mode` / `annotations` support) and [`include/histo/top.h`](include/histo/top.h) (`histo_top_*` push-mode and snapshot-mode live TUI controller).
+- **C++17**: [`include/histo/plot.hpp`](include/histo/plot.hpp) (`histo::Plot`, `histo::Sparkline`, `histo::PlotOptions` returning `histo::Result<std::string>`).
+- **Language Bindings**: Direct in-memory `plot()` / `sparkline()` methods in Python (`histo`), Perl (`Math::Histo` / `Math::Histo::2D`), and Node.js (`@libhisto/native`).
+
 ## Documentation & Guides
 
 Comprehensive technical documentation, algorithmic formulas, and manuals are available in [`docs/`](docs/):

@@ -340,3 +340,12 @@ simulation_engine --emit-coords | histo top --2d --bins=40 --palette=inferno
 
 **Q: Freezing display (`Space`)—will my upstream data be lost?**  
 *A:* No. Ingestion occurs on a separate thread with a dedicated mutex. The input pipe is continuously drained even when the TUI rendering is frozen.
+
+---
+
+## 8. Programmatic `histo top` C API (`include/histo/top.h`)
+Applications linking `libhistocli` can embed `histo top` directly in-process:
+- **Live push session**: `histo_top_create(&opts)`, `histo_top_push()` / `histo_top_push_n()` / `histo_top_push_2d()`, `histo_top_update_1d()` / `histo_top_update_2d()`, `histo_top_run()`, `histo_top_stop()`, `histo_top_destroy()`.
+- **Static one-shot inspection**: `histo_top_view_1d(h, &opts)` and `histo_top_view_2d(h2d, &opts)`.
+- **Headless frame rendering**: `histo_top_render_frame_1d(h, &opts, cols, rows, &out_str)` and `histo_top_render_frame_2d(...)` (freed with `histo_free_buffer()`).
+- **Custom statistics**: `histo_top_options_t` supports `stats_mode` (`HISTO_STATS_DEFAULT`, `NONE`, `AUGMENT`, `REPLACE`) and `annotations` (`histo_annotation_t[]`).
