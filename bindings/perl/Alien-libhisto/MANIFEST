@@ -14,9 +14,12 @@ bundled/include/histo/histogram2d_view.hpp
 bundled/include/histo/histogram_view.hpp
 bundled/include/histo/kde.h
 bundled/include/histo/kde.hpp
+bundled/include/histo/plot.h
+bundled/include/histo/plot.hpp
 bundled/include/histo/sketch.h
 bundled/include/histo/sketch.hpp
 bundled/include/histo/status.hpp
+bundled/include/histo/top.h
 bundled/include/histo/types.h
 bundled/include/histo/version.h
 bundled/libhisto.pc.in
@@ -30,6 +33,8 @@ bundled/src/internal.h
 bundled/src/internal_2d.h
 bundled/src/internal_common.h
 bundled/src/kde.c
+bundled/src/palette.c
+bundled/src/plot.c
 bundled/src/serialize.c
 bundled/src/serialize_2d.c
 bundled/src/simd.c

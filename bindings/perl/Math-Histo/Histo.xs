@@ -13,9 +13,89 @@
 #include <histo/fit.h>
 #include <histo/kde.h>
 #include <histo/sketch.h>
+#include <histo/plot.h>
 #include <histo/cli.h>
 #include <histo/types.h>
 #include <histo/version.h>
+
+static histo_stats_mode_t histo_xs_parse_stats_mode(const char *s) {
+    if (!s || !*s) return HISTO_STATS_DEFAULT;
+    if (strcmp(s, "none") == 0) return HISTO_STATS_NONE;
+    if (strcmp(s, "augment") == 0) return HISTO_STATS_AUGMENT;
+    if (strcmp(s, "replace") == 0) return HISTO_STATS_REPLACE;
+    return HISTO_STATS_DEFAULT;
+}
+
+static void histo_xs_build_plot_options(pTHX_ int width, const char *style_str, const char *pal_str,
+                                        int use_color, int log_scale, int show_errors,
+                                        SV *title_sv, const char *stats_mode_str, SV *ann_sv,
+                                        histo_plot_options_t *opts, histo_annotation_t **out_anns) {
+    *opts = histo_plot_default_options();
+    opts->width = width;
+    opts->style = histo_plot_style_from_name(style_str);
+    opts->palette = histo_palette_from_name(pal_str);
+    opts->use_color = (use_color != 0);
+    opts->log_scale = (log_scale != 0);
+    opts->show_errors = (show_errors != 0);
+    opts->title = (title_sv && SvOK(title_sv)) ? SvPV_nolen(title_sv) : NULL;
+    opts->stats_mode = histo_xs_parse_stats_mode(stats_mode_str);
+    *out_anns = NULL;
+
+    if (ann_sv && SvROK(ann_sv)) {
+        SV *rv = SvRV(ann_sv);
+        if (SvTYPE(rv) == SVt_PVAV) {
+            AV *av = (AV *)rv;
+            SSize_t n = av_top_index(av) + 1;
+            if (n > 0) {
+                histo_annotation_t *anns = (histo_annotation_t *)calloc((size_t)n, sizeof(histo_annotation_t));
+                SSize_t i;
+                if (!anns) croak("Math::Histo::_plot: out of memory");
+                for (i = 0; i < n; ++i) {
+                    SV **pair_sv = av_fetch(av, i, 0);
+                    if (pair_sv && SvROK(*pair_sv) && SvTYPE(SvRV(*pair_sv)) == SVt_PVAV) {
+                        AV *pair = (AV *)SvRV(*pair_sv);
+                        SV **ksv = av_fetch(pair, 0, 0);
+                        SV **vsv = av_fetch(pair, 1, 0);
+                        anns[i].key = (ksv && SvOK(*ksv)) ? SvPV_nolen(*ksv) : "";
+                        anns[i].value = (vsv && SvOK(*vsv)) ? SvPV_nolen(*vsv) : "";
+                    }
+                }
+                opts->annotations = anns;
+                opts->num_annotations = (size_t)n;
+                *out_anns = anns;
+            }
+        } else if (SvTYPE(rv) == SVt_PVHV) {
+            HV *hv = (HV *)rv;
+            I32 count = hv_iterinit(hv);
+            (void)count;
+            SSize_t cap = 8;
+            SSize_t n = 0;
+            histo_annotation_t *anns = (histo_annotation_t *)calloc((size_t)cap, sizeof(histo_annotation_t));
+            HE *entry;
+            if (!anns) croak("Math::Histo::_plot: out of memory");
+            while ((entry = hv_iternext(hv)) != NULL) {
+                I32 klen = 0;
+                char *key = hv_iterkey(entry, &klen);
+                SV *val_sv = hv_iterval(hv, entry);
+                if (n >= cap) {
+                    cap *= 2;
+                    anns = (histo_annotation_t *)realloc(anns, (size_t)cap * sizeof(histo_annotation_t));
+                    if (!anns) croak("Math::Histo::_plot: out of memory");
+                }
+                anns[n].key = key ? key : "";
+                anns[n].value = (val_sv && SvOK(val_sv)) ? SvPV_nolen(val_sv) : "";
+                n++;
+            }
+            if (n > 0) {
+                opts->annotations = anns;
+                opts->num_annotations = (size_t)n;
+                *out_anns = anns;
+            } else {
+                free(anns);
+            }
+        }
+    }
+}
 
 static int histo_xs_cli_capture(pTHX_ int argc, char **argv, char **out_buf_p, size_t *out_sz_p, char **err_buf_p, size_t *err_sz_p) {
     char *out_buf = NULL;
@@ -887,6 +967,25 @@ serialize_json(histo_t *self, int pretty=0)
     OUTPUT:
         RETVAL
 
+SV *
+_plot(histo_t *self, int width=80, const char *style="blocks", const char *palette="viridis", int use_color=0, int log_scale=0, int show_errors=0, SV *title_sv=&PL_sv_undef, const char *stats_mode="default", SV *ann_sv=&PL_sv_undef)
+    CODE:
+        if (!self) XSRETURN_UNDEF;
+        histo_plot_options_t opts;
+        histo_annotation_t *anns = NULL;
+        histo_xs_build_plot_options(aTHX_ width, style, palette, use_color, log_scale, show_errors,
+                                    title_sv, stats_mode, ann_sv, &opts, &anns);
+        char *out_str = NULL;
+        histo_status_t st = histo_plot_1d_string(self, &opts, &out_str);
+        if (anns) free(anns);
+        if (st != HISTO_OK || !out_str) {
+            croak("Math::Histo::_plot: rendering failed");
+        }
+        RETVAL = newSVpv(out_str, 0);
+        histo_free_buffer(out_str);
+    OUTPUT:
+        RETVAL
+
 
 MODULE = Math::Histo    PACKAGE = Math::Histo::2D    PREFIX = histo2d_xs_
 
@@ -1350,6 +1449,25 @@ serialize_json(histo2d_t *self, int pretty=0)
         }
         RETVAL = newSVpv(json, size);
         histo_free_buffer(json);
+    OUTPUT:
+        RETVAL
+
+SV *
+_plot(histo2d_t *self, int width=80, const char *style="blocks", const char *palette="viridis", int use_color=0, int log_scale=0, int show_errors=0, SV *title_sv=&PL_sv_undef, const char *stats_mode="default", SV *ann_sv=&PL_sv_undef)
+    CODE:
+        if (!self) XSRETURN_UNDEF;
+        histo_plot_options_t opts;
+        histo_annotation_t *anns = NULL;
+        histo_xs_build_plot_options(aTHX_ width, style, palette, use_color, log_scale, show_errors,
+                                    title_sv, stats_mode, ann_sv, &opts, &anns);
+        char *out_str = NULL;
+        histo_status_t st = histo_plot_2d_string(self, &opts, &out_str);
+        if (anns) free(anns);
+        if (st != HISTO_OK || !out_str) {
+            croak("Math::Histo::2D::_plot: rendering failed");
+        }
+        RETVAL = newSVpv(out_str, 0);
+        histo_free_buffer(out_str);
     OUTPUT:
         RETVAL
 

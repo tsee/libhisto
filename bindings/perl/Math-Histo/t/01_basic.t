@@ -86,6 +86,18 @@ subtest 'Plot and sparkline' => sub {
 
     my $plot = $h->plot(style => 'ascii', color => 0, show => 0);
     ok length($plot) > 0, 'plot produced';
+
+    my $ann_plot = $h->plot(
+        style       => 'ascii',
+        color       => 0,
+        show        => 0,
+        title       => 'Perl API Plot',
+        stats_mode  => 'replace',
+        annotations => [['p99.9', '42.1ms'], ['QPS', '12k']],
+    );
+    like $ann_plot, qr/Perl API Plot/, 'custom title rendered';
+    like $ann_plot, qr/p99\.9: 42\.1ms/, 'custom annotation rendered';
+    unlike $ann_plot, qr/Mean:/, 'replace mode suppresses built-in stats';
 };
 
 done_testing;

@@ -45,27 +45,32 @@ sub from_json {
 
 sub plot {
     my ($self, %opts) = @_;
-    require Math::Histo::CLI;
-    require File::Temp;
-
-    my @cmd = ('plot');
-    push @cmd, "--style=$opts{style}" if defined $opts{style};
+    my $style = $opts{style} // 'blocks';
+    my $palette = $opts{palette} // 'viridis';
+    my $show = !defined $opts{show} || $opts{show};
+    my $use_color;
     if (exists $opts{color}) {
-        push @cmd, $opts{color} ? '--color=always' : '--color=never';
+        if ($opts{color} eq 'always') {
+            $use_color = 1;
+        } elsif ($opts{color} eq 'never') {
+            $use_color = 0;
+        } else {
+            $use_color = $opts{color} ? 1 : 0;
+        }
+    } else {
+        $use_color = ($show && -t STDOUT) ? 1 : 0;
     }
-    push @cmd, "--palette=$opts{palette}" if defined $opts{palette};
-    push @cmd, "-w=$opts{width}" if defined $opts{width};
-    push @cmd, "-H=$opts{height}" if defined $opts{height};
-    push @cmd, '-l' if $opts{log};
+    my $width = $opts{width} // 80;
+    my $log_scale = $opts{log} ? 1 : 0;
+    my $title = $opts{title};
+    my $stats_mode = $opts{stats_mode} // 'default';
+    my $annotations = $opts{annotations};
 
-    my $tf = File::Temp->new(SUFFIX => '.json', UNLINK => 1);
-    print $tf $self->serialize_json;
-    close $tf;
-    push @cmd, $tf->filename;
-
-    my ($code, $out, $err) = Math::Histo::CLI->capture(@cmd);
-    die "Math::Histo::2D::plot failed: $err" if $code != 0 && $err;
-    print $out if !defined $opts{show} || $opts{show};
+    my $out = $self->_plot(
+        $width, $style, $palette, $use_color, $log_scale,
+        0, $title, $stats_mode, $annotations
+    );
+    print $out if $show && defined $out;
     return $out;
 }
 

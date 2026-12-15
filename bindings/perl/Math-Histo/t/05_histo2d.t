@@ -169,6 +169,16 @@ subtest '2D Plotting' => sub {
 
     my $out = $h2->plot(palette => 'turbo', color => 0, show => 0);
     ok length($out) > 0, '2D plot output produced';
+
+    my $out_ann = $h2->plot(
+        color       => 0,
+        show        => 0,
+        title       => 'Perl 2D',
+        stats_mode  => 'augment',
+        annotations => { Corr => '0.99' },
+    );
+    like $out_ann, qr/Perl 2D/, '2D title rendered';
+    like $out_ann, qr/Corr: 0\.99/, '2D annotation rendered';
 };
 
 done_testing;
