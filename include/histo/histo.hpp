@@ -12,5 +12,6 @@
 #include "histo/sketch.hpp"
 #include "histo/kde.hpp"
 #include "histo/fit.hpp"
+#include "histo/plot.hpp"
 
 #endif  // LIBHISTO_HISTO_HPP

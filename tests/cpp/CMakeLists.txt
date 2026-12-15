@@ -13,6 +13,7 @@ set(CPP_TEST_SOURCES
     test_histogram2d.cpp
     test_sketches.cpp
     test_kde_fit.cpp
+    test_plot.cpp
     test_no_exceptions.cpp
 )
 
