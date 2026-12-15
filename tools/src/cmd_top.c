@@ -16,6 +16,7 @@
 #include "cli_palette.h"
 #include "tui_term.h"
 #include "tui_engine.h"
+#include "histo/top.h"
 #include "histo/fit.h"
 #include "histo/kde.h"
 #include <stdio.h>
@@ -743,6 +744,8 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
 
 #include "cli_opt.h"
 
+static void tui_run_event_loop(tui_engine_t *eng_p, tui_state_t *st_p, const histo_top_options_t *top_opts);
+
 int histo_cli_top(int argc, char **argv, FILE *out, FILE *err) {
     if (!out) out = stdout;
     if (!err) err = stderr;
@@ -936,76 +939,352 @@ int histo_cli_top(int argc, char **argv, FILE *out, FILE *err) {
     st.compact_header = compact_header;
     st.view_mode = is_2d ? VIEW_2D_HEATMAP : VIEW_1D_BARS;
 
+    histo_top_options_t cli_opts = histo_top_default_options();
+    cli_opts.palette = palette;
+    cli_opts.is_2d = is_2d;
+    cli_opts.monochrome = monochrome;
+    cli_opts.compact_header = compact_header;
+
     tui_engine_start(&eng);
+    tui_run_event_loop(&eng, &st, &cli_opts);
+
+    if (st.frozen_snapshot) {
+        histo_destroy(st.frozen_snapshot);
+    }
+    if (st.frozen_snapshot_2d) {
+        histo2d_destroy(st.frozen_snapshot_2d);
+    }
+
+    tui_term_restore();
+    tui_engine_free(&eng);
+    if (in_fp != stdin) fclose(in_fp);
+    return 0;
+}
+
+static void format_top_annotations(char *dst, size_t cap, const histo_top_options_t *opts, bool need_sep) {
+    if (!dst || cap == 0 || !opts || !opts->annotations || opts->num_annotations == 0) return;
+    size_t used = strlen(dst);
+    for (size_t i = 0; i < opts->num_annotations && used + 4 < cap; ++i) {
+        const char *k = opts->annotations[i].key;
+        const char *v = opts->annotations[i].value;
+        if ((!k || !*k) && (!v || !*v)) continue;
+        if (need_sep) {
+            used += (size_t)snprintf(dst + used, cap - used, " │ ");
+        }
+        if (k && *k && v && *v) {
+            used += (size_t)snprintf(dst + used, cap - used, "%s: %s", k, v);
+        } else if (k && *k) {
+            used += (size_t)snprintf(dst + used, cap - used, "%s", k);
+        } else {
+            used += (size_t)snprintf(dst + used, cap - used, "%s", v);
+        }
+        need_sep = true;
+    }
+}
+
+static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t *st,
+                              const histo_t *snap, const histo2d_t *snap_2d,
+                              int cols, int rows, const histo_top_options_t *top_opts) {
+    int viewport_rows = st->compact_header ? (rows - 4) : (rows - 7);
+    if (viewport_rows < 3) viewport_rows = 3;
+
+    uint64_t n_entries = 0;
+    double tot_w = 0.0;
+    if (eng->is_2d) {
+        n_entries = snap_2d ? histo2d_num_entries(snap_2d) : 0;
+        tot_w = snap_2d ? histo2d_total_weight(snap_2d) : 0.0;
+    } else {
+        n_entries = snap ? histo_num_entries(snap) : 0;
+        tot_w = snap ? histo_total_weight(snap) : 0.0;
+    }
+
+    tui_frame_clear(frame);
+    tui_frame_puts(frame, "[H");
+
+    char badge[96] = "";
+    if (st->paused) {
+        if (eng->has_weights) {
+            snprintf(badge, sizeof(badge), "[PAUSED | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
+        } else {
+            snprintf(badge, sizeof(badge), "[PAUSED | N=%lu]", (unsigned long)n_entries);
+        }
+    } else if (tui_engine_is_finished(eng)) {
+        if (eng->has_weights) {
+            snprintf(badge, sizeof(badge), "[EOF | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
+        } else {
+            snprintf(badge, sizeof(badge), "[EOF | N=%lu]", (unsigned long)n_entries);
+        }
+    } else {
+        double rate = eng->current_rate_ops;
+        char rate_str[32];
+        if (rate >= 1e6) snprintf(rate_str, sizeof(rate_str), "%.1fM/s", rate / 1e6);
+        else if (rate >= 1e3) snprintf(rate_str, sizeof(rate_str), "%.1fk/s", rate / 1e3);
+        else snprintf(rate_str, sizeof(rate_str), "%.0f/s", rate);
+
+        if (eng->has_weights) {
+            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu | W=%.2f]", rate_str, (unsigned long)n_entries, tot_w);
+        } else {
+            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu]", rate_str, (unsigned long)n_entries);
+        }
+    }
+
+    const char *hdr_title = (top_opts && top_opts->title && *top_opts->title)
+                            ? top_opts->title
+                            : (eng->is_2d ? "libhisto top (2D)" : "libhisto top");
+    render_top_border(frame, hdr_title, badge, cols);
+
+    histo_stats_mode_t smode = top_opts ? top_opts->stats_mode : HISTO_STATS_DEFAULT;
+
+    if (st->compact_header) {
+        char stats_buf[512];
+        stats_buf[0] = '\0';
+        if (smode == HISTO_STATS_NONE) {
+            snprintf(stats_buf, sizeof(stats_buf), "Pal:%s", histo_palette_name(st->palette));
+        } else if (smode == HISTO_STATS_REPLACE && top_opts && top_opts->num_annotations > 0) {
+            format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, false);
+        } else if (eng->is_2d) {
+            if (snap_2d && n_entries > 0) {
+                histo2d_axis_t ax, ay;
+                histo2d_axis_x(snap_2d, &ax);
+                histo2d_axis_y(snap_2d, &ay);
+                snprintf(stats_buf, sizeof(stats_buf), "[2D] X:[%.1f,%.1f] Y:[%.1f,%.1f] │ N=%lu │ %s │ Pal:%s",
+                         ax.min, ax.max, ay.min, ay.max, (unsigned long)n_entries,
+                         st->log_z ? "LOG-Z" : "LIN", histo_palette_name(st->palette));
+            } else {
+                snprintf(stats_buf, sizeof(stats_buf), "Waiting for 2D stream...");
+            }
+            if (smode == HISTO_STATS_AUGMENT) {
+                format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, true);
+            }
+        } else {
+            if (snap && n_entries > 0) {
+                double mean = 0, sdev = 0, med = 0, p95 = 0;
+                histo_mean(snap, &mean);
+                histo_std_dev(snap, &sdev);
+                histo_median(snap, &med);
+                histo_quantile(snap, 0.95, &p95);
+                snprintf(stats_buf, sizeof(stats_buf), "[Col %d] Mean: %.2f ± %.2f │ Med: %.2f │ P95: %.2f │ N=%lu │ Pal:%s",
+                         eng->val_col, mean, sdev, med, p95, (unsigned long)n_entries, histo_palette_name(st->palette));
+            } else {
+                snprintf(stats_buf, sizeof(stats_buf), "Waiting for stream...");
+            }
+            if (smode == HISTO_STATS_AUGMENT) {
+                format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, true);
+            }
+        }
+        tui_render_row(frame, stats_buf, cols, true);
+        render_divider(frame, cols);
+    } else {
+        char stats_buf[512];
+        stats_buf[0] = '\0';
+        if (smode == HISTO_STATS_NONE) {
+            snprintf(stats_buf, sizeof(stats_buf), "Entries: %lu │ Weight: %.2f",
+                     (unsigned long)n_entries, tot_w);
+        } else if (smode == HISTO_STATS_REPLACE && top_opts && top_opts->num_annotations > 0) {
+            format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, false);
+        } else if (eng->is_2d) {
+            if (snap_2d && n_entries > 0) {
+                histo2d_axis_t ax, ay;
+                histo2d_axis_x(snap_2d, &ax);
+                histo2d_axis_y(snap_2d, &ay);
+                snprintf(stats_buf, sizeof(stats_buf),
+                         "X: [%.2f, %.2f] %ux │ Y: [%.2f, %.2f] %uy │ Entries: %lu │ Weight: %.2f",
+                         ax.min, ax.max, histo2d_nbins_x(snap_2d),
+                         ay.min, ay.max, histo2d_nbins_y(snap_2d),
+                         (unsigned long)n_entries, tot_w);
+            } else {
+                snprintf(stats_buf, sizeof(stats_buf), "Waiting for streaming 'x y' samples...");
+            }
+            if (smode == HISTO_STATS_AUGMENT) {
+                format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, true);
+            }
+        } else {
+            if (snap && n_entries > 0) {
+                double mean = 0, sdev = 0, med = 0, iqr = 0, p95 = 0, p99 = 0;
+                histo_mean(snap, &mean);
+                histo_std_dev(snap, &sdev);
+                histo_median(snap, &med);
+                histo_iqr(snap, &iqr);
+                histo_quantile(snap, 0.95, &p95);
+                histo_quantile(snap, 0.99, &p99);
+                snprintf(stats_buf, sizeof(stats_buf), "Mean: %.2f ± %.2f │ Med: %.2f │ IQR: %.2f │ P95: %.2f │ P99: %.2f",
+                         mean, sdev, med, iqr, p95, p99);
+            } else {
+                snprintf(stats_buf, sizeof(stats_buf), "Waiting for streaming samples...");
+            }
+            if (smode == HISTO_STATS_AUGMENT) {
+                format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, true);
+            }
+        }
+        tui_render_row(frame, stats_buf, cols, true);
+
+        render_divider(frame, cols);
+
+        char subhdr[384];
+        if (eng->is_2d) {
+            if (snap_2d) {
+                histo2d_axis_t ax, ay;
+                histo2d_axis_x(snap_2d, &ax);
+                histo2d_axis_y(snap_2d, &ay);
+                snprintf(subhdr, sizeof(subhdr), "2D Heatmap │ X: %u bins [%.1f, %.1f] │ Y: %u bins [%.1f, %.1f] │ Pal: %s │ %s %s",
+                         histo2d_nbins_x(snap_2d), ax.min, ax.max,
+                         histo2d_nbins_y(snap_2d), ay.min, ay.max,
+                         histo_palette_name(st->palette),
+                         st->log_z ? "LOG-Z" : "LIN",
+                         st->show_legend ? "│ Legend: ON" : "");
+            } else {
+                snprintf(subhdr, sizeof(subhdr), "Initializing 2D...");
+            }
+        } else if (snap) {
+            double r_min = 0, r_max = 0;
+            histo_range(snap, &r_min, &r_max);
+            uint32_t nb = histo_nbins(snap);
+            const char *sc = (st->scale_mode == SCALE_LOG_Y) ? "LOG-Y" :
+                             (st->scale_mode == SCALE_LOG_X) ? "LOG-X" :
+                             (st->scale_mode == SCALE_LOG_LOG) ? "LOG-LOG" : "LIN";
+            char kde_tag[64] = "";
+            char fit_tag[64] = "";
+            if (st->show_kde && n_entries >= 5) {
+                histo_kde_t *sub_kde = histo_kde_create_from_histo(snap, NULL);
+                if (sub_kde) {
+                    double bw = histo_kde_get_bandwidth(sub_kde);
+                    snprintf(kde_tag, sizeof(kde_tag), "│ KDE: Gauss(h=%.2g) ", bw);
+                    histo_kde_destroy(sub_kde);
+                } else {
+                    snprintf(kde_tag, sizeof(kde_tag), "│ KDE ");
+                }
+            }
+            if (st->show_fit && n_entries >= 5) {
+                histo_fit_result_t *sub_fit = NULL;
+                histo_fit_model(snap, HISTO_FIT_MODEL_GAUSSIAN, NULL, NULL, &sub_fit);
+                if (sub_fit && sub_fit->converged) {
+                    snprintf(fit_tag, sizeof(fit_tag), "│ Fit: μ=%.2f σ=%.2f ", sub_fit->params[1], sub_fit->params[2]);
+                    histo_fit_result_destroy(sub_fit);
+                } else {
+                    if (sub_fit) histo_fit_result_destroy(sub_fit);
+                    snprintf(fit_tag, sizeof(fit_tag), "│ Fit: Gauss ");
+                }
+            }
+            char err_tag[32] = "";
+            if (st->show_errors) snprintf(err_tag, sizeof(err_tag), "│ Err: ON ");
+            char yaxis_tag[32] = "";
+            if (st->show_y_axis) snprintf(yaxis_tag, sizeof(yaxis_tag), "│ Axis: ON ");
+            char col_tag[32] = "";
+            if (eng->val_col > 1) snprintf(col_tag, sizeof(col_tag), "Col:%d │ ", eng->val_col);
+            char win_tag[32] = "";
+            if (eng->window_size > 0) snprintf(win_tag, sizeof(win_tag), "Win:%zu │ ", eng->window_size);
+
+            snprintf(subhdr, sizeof(subhdr), "%s%sRange: [%.2f, %.2f] │ Bins: %u │ Scale: %s │ Pal: %s │ Auto: %s %s%s%s%s",
+                     col_tag, win_tag, r_min, r_max, nb, sc,
+                     histo_palette_name(st->palette),
+                     eng->auto_range ? "ON" : "OFF",
+                     kde_tag, fit_tag, err_tag, yaxis_tag);
+        } else {
+            snprintf(subhdr, sizeof(subhdr), "Initializing...");
+        }
+        tui_render_row(frame, subhdr, cols, true);
+    }
+
+    if (st->modal == MODAL_HELP) {
+        render_help_viewport(frame, st, cols, viewport_rows);
+    } else if (eng->is_2d) {
+        render_2d_heatmap_viewport(frame, st, snap_2d, cols, viewport_rows);
+    } else {
+        render_1d_bars_viewport(frame, st, snap, cols, viewport_rows);
+    }
+
+    render_divider(frame, cols);
+
+    if (st->cmd_active) {
+        char cmd_line[300];
+        snprintf(cmd_line, sizeof(cmd_line), ":%s[7m [0m", st->cmd_buf);
+        tui_render_row(frame, cmd_line, cols, true);
+    } else if (st->status_msg[0] != '\0' && (cli_get_time_sec() - st->status_msg_time < 3.0)) {
+        char status_row[256];
+        snprintf(status_row, sizeof(status_row), ">> %s", st->status_msg);
+        tui_render_row(frame, status_row, cols, true);
+    } else {
+        const char *hints = eng->is_2d ?
+            "[Space] Freeze  [+/-] Zoom  [←↑→↓] Pan  [l] Log-Z  [p] Pal  [g] Legend  [:] Cmd  [?] Help  [q] Quit" :
+            "[Space] Freeze  [+/-] Zoom  [Tab] Col  [w] Win  [s] Save  [H] Compact  [B] Auto-Bins  [:] Cmd  [?] Help";
+        tui_render_row(frame, hints, cols, true);
+    }
+
+    render_bottom_border(frame, cols, false);
+    tui_frame_puts(frame, "[J");
+}
+
+static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_top_options_t *top_opts) {
 
     int tty_fd = tui_term_get_tty_fd();
+    int refresh_ms = (top_opts && top_opts->refresh_ms > 0) ? top_opts->refresh_ms : 33;
 
     tui_frame_t frame;
     tui_frame_init(&frame, 65536);
 
-    while (eng.running) {
-        tui_key_event_t ev = tui_term_read_key(tty_fd, 33);
+    while (eng->running) {
+        tui_key_event_t ev = tui_term_read_key(tty_fd, refresh_ms);
         if (ev.type != TUI_KEY_NONE) {
             if (ev.type == TUI_KEY_CTRL_C || (ev.type == TUI_KEY_CHAR && ev.ch == 3)) {
-                eng.running = false;
+                eng->running = false;
                 break;
             }
-            if (st.cmd_active) {
+            if (st->cmd_active) {
                 if (ev.type == TUI_KEY_ESC) {
-                    st.cmd_active = false;
-                    st.cmd_len = 0;
-                    st.cmd_buf[0] = '\0';
+                    st->cmd_active = false;
+                    st->cmd_len = 0;
+                    st->cmd_buf[0] = '\0';
                 } else if (ev.type == TUI_KEY_ENTER) {
-                    st.cmd_active = false;
-                    handle_command(&st, &eng, st.cmd_buf);
-                    st.cmd_len = 0;
-                    st.cmd_buf[0] = '\0';
+                    st->cmd_active = false;
+                    handle_command(st, eng, st->cmd_buf);
+                    st->cmd_len = 0;
+                    st->cmd_buf[0] = '\0';
                 } else if (ev.type == TUI_KEY_BACKSPACE) {
-                    if (st.cmd_len > 0) {
-                        st.cmd_buf[--st.cmd_len] = '\0';
+                    if (st->cmd_len > 0) {
+                        st->cmd_buf[--st->cmd_len] = '\0';
                     }
                 } else if (ev.type == TUI_KEY_CHAR && ev.ch >= 32 && ev.ch < 127) {
-                    if (st.cmd_len + 1 < sizeof(st.cmd_buf)) {
-                        st.cmd_buf[st.cmd_len++] = (char)ev.ch;
-                        st.cmd_buf[st.cmd_len] = '\0';
+                    if (st->cmd_len + 1 < sizeof(st->cmd_buf)) {
+                        st->cmd_buf[st->cmd_len++] = (char)ev.ch;
+                        st->cmd_buf[st->cmd_len] = '\0';
                     }
                 }
-            } else if (st.modal != MODAL_NONE) {
+            } else if (st->modal != MODAL_NONE) {
                 if (ev.type == TUI_KEY_ESC || (ev.type == TUI_KEY_CHAR && (ev.ch == '?' || ev.ch == ' ' || ev.ch == 'q'))) {
-                    st.modal = MODAL_NONE;
+                    st->modal = MODAL_NONE;
                 }
             } else {
                 if (ev.type == TUI_KEY_TAB) {
-                    int cur_c = eng.val_col;
+                    int cur_c = eng->val_col;
                     if (ev.ch == -1) { /* Shift-Tab */
-                        cur_c = (cur_c > 1) ? cur_c - 1 : (eng.reservoir.num_cols > 0 ? (int)eng.reservoir.num_cols : 9);
+                        cur_c = (cur_c > 1) ? cur_c - 1 : (eng->reservoir.num_cols > 0 ? (int)eng->reservoir.num_cols : 9);
                     } else { /* Tab */
-                        cur_c = (cur_c < (int)eng.reservoir.num_cols && cur_c < 16) ? cur_c + 1 : 1;
+                        cur_c = (cur_c < (int)eng->reservoir.num_cols && cur_c < 16) ? cur_c + 1 : 1;
                     }
-                    tui_engine_set_column(&eng, cur_c, 0, 0, st.paused ? &st.frozen_snapshot : NULL, NULL);
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Switched to Column %d", cur_c);
-                    st.status_msg_time = cli_get_time_sec();
+                    tui_engine_set_column(eng, cur_c, 0, 0, st->paused ? &st->frozen_snapshot : NULL, NULL);
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Switched to Column %d", cur_c);
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_MOUSE_SCROLL_UP) {
-                    if (eng.is_2d) {
-                        tui_engine_zoom_2d(&eng, 0.80, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_zoom_2d(eng, 0.80, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_zoom_1d(&eng, 0.80, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Zoom In [1.25x]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_MOUSE_SCROLL_DOWN) {
-                    if (eng.is_2d) {
-                        tui_engine_zoom_2d(&eng, 1.25, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_zoom_2d(eng, 1.25, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_zoom_1d(&eng, 1.25, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Zoom Out [0.8x]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_MOUSE_CLICK) {
-                    int start_row = st.compact_header ? 3 : 5;
+                    int start_row = st->compact_header ? 3 : 5;
                     int clicked_row = ev.mouse_y - start_row;
-                    if (!eng.is_2d && clicked_row >= 0) {
-                        histo_t *cur_h = st.paused ? st.frozen_snapshot : eng.live_1d;
+                    if (!eng->is_2d && clicked_row >= 0) {
+                        histo_t *cur_h = st->paused ? st->frozen_snapshot : eng->live_1d;
                         if (cur_h) {
                             uint32_t nb = histo_nbins(cur_h);
                             if (clicked_row < (int)nb) {
@@ -1015,257 +1294,257 @@ int histo_cli_top(int argc, char **argv, FILE *out, FILE *err) {
                                 histo_bin_error(cur_h, (uint32_t)clicked_row, &bin_err);
                                 double tot = histo_total_weight(cur_h);
                                 double pct = tot > 0.0 ? (cnt / tot * 100.0) : 0.0;
-                                snprintf(st.status_msg, sizeof(st.status_msg), "Bin %d [%.2f, %.2f): Count=%.2f (%.1f%%) ±%.2f",
+                                snprintf(st->status_msg, sizeof(st->status_msg), "Bin %d [%.2f, %.2f): Count=%.2f (%.1f%%) ±%.2f",
                                          clicked_row, edge_low, edge_high, cnt, pct, bin_err);
-                                st.status_msg_time = cli_get_time_sec();
+                                st->status_msg_time = cli_get_time_sec();
                             }
                         }
                     }
                 } else if (ev.type == TUI_KEY_LEFT) {
-                    if (eng.is_2d) {
-                        tui_engine_pan_2d(&eng, -0.10, 0.0, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_pan_1d(&eng, -0.10, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_pan_1d(eng, -0.10, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Pan Left [-10%%]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Pan Left [-10%%]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_RIGHT) {
-                    if (eng.is_2d) {
-                        tui_engine_pan_2d(&eng, 0.10, 0.0, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_pan_1d(&eng, 0.10, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_pan_1d(eng, 0.10, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Pan Right [+10%%]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Pan Right [+10%%]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_UP) {
-                    if (eng.is_2d) {
-                        tui_engine_pan_2d(&eng, 0.0, 0.10, st.paused ? &st.frozen_snapshot_2d : NULL);
-                        snprintf(st.status_msg, sizeof(st.status_msg), "Pan Up [+10%%]");
+                    if (eng->is_2d) {
+                        tui_engine_pan_2d(eng, 0.0, 0.10, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        snprintf(st->status_msg, sizeof(st->status_msg), "Pan Up [+10%%]");
                     } else {
-                        tui_engine_zoom_1d(&eng, 0.80, st.paused ? &st.frozen_snapshot : NULL);
-                        snprintf(st.status_msg, sizeof(st.status_msg), "Zoom In [1.25x]");
+                        tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
+                        snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
                     }
-                    st.status_msg_time = cli_get_time_sec();
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_DOWN) {
-                    if (eng.is_2d) {
-                        tui_engine_pan_2d(&eng, 0.0, -0.10, st.paused ? &st.frozen_snapshot_2d : NULL);
-                        snprintf(st.status_msg, sizeof(st.status_msg), "Pan Down [-10%%]");
+                    if (eng->is_2d) {
+                        tui_engine_pan_2d(eng, 0.0, -0.10, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        snprintf(st->status_msg, sizeof(st->status_msg), "Pan Down [-10%%]");
                     } else {
-                        tui_engine_zoom_1d(&eng, 1.25, st.paused ? &st.frozen_snapshot : NULL);
-                        snprintf(st.status_msg, sizeof(st.status_msg), "Zoom Out [0.8x]");
+                        tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
+                        snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
                     }
-                    st.status_msg_time = cli_get_time_sec();
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_PAGE_UP) {
-                    if (eng.is_2d) {
-                        tui_engine_zoom_2d(&eng, 0.80, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_zoom_2d(eng, 0.80, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_zoom_1d(&eng, 0.80, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Zoom In [1.25x]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_PAGE_DOWN) {
-                    if (eng.is_2d) {
-                        tui_engine_zoom_2d(&eng, 1.25, st.paused ? &st.frozen_snapshot_2d : NULL);
+                    if (eng->is_2d) {
+                        tui_engine_zoom_2d(eng, 1.25, st->paused ? &st->frozen_snapshot_2d : NULL);
                     } else {
-                        tui_engine_zoom_1d(&eng, 1.25, st.paused ? &st.frozen_snapshot : NULL);
+                        tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
                     }
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Zoom Out [0.8x]");
-                    st.status_msg_time = cli_get_time_sec();
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_HOME) {
-                    tui_engine_set_autorange(&eng, true, eng.auto_range_threshold);
-                    snprintf(st.status_msg, sizeof(st.status_msg), "Auto-range: ON (Reset View)");
-                    st.status_msg_time = cli_get_time_sec();
+                    tui_engine_set_autorange(eng, true, eng->auto_range_threshold);
+                    snprintf(st->status_msg, sizeof(st->status_msg), "Auto-range: ON (Reset View)");
+                    st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_CHAR) {
                     switch (ev.ch) {
                         case 'q':
                         case 'Q':
-                            eng.running = false;
+                            eng->running = false;
                             break;
                         case ' ':
-                            st.paused = !st.paused;
-                            if (st.paused) {
-                                if (eng.is_2d) {
-                                    if (st.frozen_snapshot_2d) histo2d_destroy(st.frozen_snapshot_2d);
-                                    st.frozen_snapshot_2d = tui_engine_get_snapshot_2d(&eng);
+                            st->paused = !st->paused;
+                            if (st->paused) {
+                                if (eng->is_2d) {
+                                    if (st->frozen_snapshot_2d) histo2d_destroy(st->frozen_snapshot_2d);
+                                    st->frozen_snapshot_2d = tui_engine_get_snapshot_2d(eng);
                                 } else {
-                                    if (st.frozen_snapshot) histo_destroy(st.frozen_snapshot);
-                                    st.frozen_snapshot = tui_engine_get_snapshot_1d(&eng);
+                                    if (st->frozen_snapshot) histo_destroy(st->frozen_snapshot);
+                                    st->frozen_snapshot = tui_engine_get_snapshot_1d(eng);
                                 }
                             } else {
-                                if (st.frozen_snapshot) {
-                                    histo_destroy(st.frozen_snapshot);
-                                    st.frozen_snapshot = NULL;
+                                if (st->frozen_snapshot) {
+                                    histo_destroy(st->frozen_snapshot);
+                                    st->frozen_snapshot = NULL;
                                 }
-                                if (st.frozen_snapshot_2d) {
-                                    histo2d_destroy(st.frozen_snapshot_2d);
-                                    st.frozen_snapshot_2d = NULL;
+                                if (st->frozen_snapshot_2d) {
+                                    histo2d_destroy(st->frozen_snapshot_2d);
+                                    st->frozen_snapshot_2d = NULL;
                                 }
                             }
                             break;
                         case '1': case '2': case '3': case '4': case '5':
                         case '6': case '7': case '8': case '9': {
                             int c = ev.ch - '0';
-                            tui_engine_set_column(&eng, c, 0, 0, st.paused ? &st.frozen_snapshot : NULL, NULL);
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Switched to Column %d", c);
-                            st.status_msg_time = cli_get_time_sec();
+                            tui_engine_set_column(eng, c, 0, 0, st->paused ? &st->frozen_snapshot : NULL, NULL);
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Switched to Column %d", c);
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         }
                         case 's': {
                             char fname[128];
                             snprintf(fname, sizeof(fname), "./histo_snapshot_%ld.histo", (long)time(NULL));
-                            bool ok = tui_engine_export_snapshot(&eng, fname, false);
-                            snprintf(st.status_msg, sizeof(st.status_msg), ok ? "Saved: %s" : "Failed to save: %s", fname);
-                            st.status_msg_time = cli_get_time_sec();
+                            bool ok = tui_engine_export_snapshot(eng, fname, false);
+                            snprintf(st->status_msg, sizeof(st->status_msg), ok ? "Saved: %s" : "Failed to save: %s", fname);
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         }
                         case 'w': {
-                            size_t cur = eng.window_size;
+                            size_t cur = eng->window_size;
                             size_t next_win = (cur == 0) ? 1000 : (cur == 1000) ? 5000 : (cur == 5000) ? 10000 : (cur == 10000) ? 50000 : 0;
-                            tui_engine_set_window(&eng, next_win, st.paused ? &st.frozen_snapshot : NULL, st.paused ? &st.frozen_snapshot_2d : NULL);
-                            snprintf(st.status_msg, sizeof(st.status_msg), next_win ? "Window: Last %zu samples" : "Window: ALL samples", next_win);
-                            st.status_msg_time = cli_get_time_sec();
+                            tui_engine_set_window(eng, next_win, st->paused ? &st->frozen_snapshot : NULL, st->paused ? &st->frozen_snapshot_2d : NULL);
+                            snprintf(st->status_msg, sizeof(st->status_msg), next_win ? "Window: Last %zu samples" : "Window: ALL samples", next_win);
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         }
                         case 'H':
-                            st.compact_header = !st.compact_header;
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Header: %s", st.compact_header ? "Compact" : "Detailed");
-                            st.status_msg_time = cli_get_time_sec();
+                            st->compact_header = !st->compact_header;
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Header: %s", st->compact_header ? "Compact" : "Detailed");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case 'B':
-                            st.auto_bins = !st.auto_bins;
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Auto-Bins: %s", st.auto_bins ? "ON" : "OFF");
-                            st.status_msg_time = cli_get_time_sec();
+                            st->auto_bins = !st->auto_bins;
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Auto-Bins: %s", st->auto_bins ? "ON" : "OFF");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case '+':
                         case '=':
                         case 'z':
-                            if (eng.is_2d) {
-                                tui_engine_zoom_2d(&eng, 0.80, st.paused ? &st.frozen_snapshot_2d : NULL);
+                            if (eng->is_2d) {
+                                tui_engine_zoom_2d(eng, 0.80, st->paused ? &st->frozen_snapshot_2d : NULL);
                             } else {
-                                tui_engine_zoom_1d(&eng, 0.80, st.paused ? &st.frozen_snapshot : NULL);
+                                tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
                             }
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Zoom In [1.25x]");
-                            st.status_msg_time = cli_get_time_sec();
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case '-':
                         case '_':
                         case 'Z':
-                            if (eng.is_2d) {
-                                tui_engine_zoom_2d(&eng, 1.25, st.paused ? &st.frozen_snapshot_2d : NULL);
+                            if (eng->is_2d) {
+                                tui_engine_zoom_2d(eng, 1.25, st->paused ? &st->frozen_snapshot_2d : NULL);
                             } else {
-                                tui_engine_zoom_1d(&eng, 1.25, st.paused ? &st.frozen_snapshot : NULL);
+                                tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
                             }
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Zoom Out [0.8x]");
-                            st.status_msg_time = cli_get_time_sec();
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case '[':
                         case '<':
                         case 'h':
-                            if (eng.is_2d) {
-                                tui_engine_pan_2d(&eng, -0.10, 0.0, st.paused ? &st.frozen_snapshot_2d : NULL);
+                            if (eng->is_2d) {
+                                tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
                             } else {
-                                tui_engine_pan_1d(&eng, -0.10, st.paused ? &st.frozen_snapshot : NULL);
+                                tui_engine_pan_1d(eng, -0.10, st->paused ? &st->frozen_snapshot : NULL);
                             }
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Pan Left [-10%%]");
-                            st.status_msg_time = cli_get_time_sec();
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Pan Left [-10%%]");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case ']':
                         case '>':
-                            if (eng.is_2d) {
-                                tui_engine_pan_2d(&eng, 0.10, 0.0, st.paused ? &st.frozen_snapshot_2d : NULL);
+                            if (eng->is_2d) {
+                                tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
                             } else {
-                                tui_engine_pan_1d(&eng, 0.10, st.paused ? &st.frozen_snapshot : NULL);
+                                tui_engine_pan_1d(eng, 0.10, st->paused ? &st->frozen_snapshot : NULL);
                             }
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Pan Right [+10%%]");
-                            st.status_msg_time = cli_get_time_sec();
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Pan Right [+10%%]");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case '0':
-                            tui_engine_set_autorange(&eng, true, eng.auto_range_threshold);
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Auto-range: ON (Reset View)");
-                            st.status_msg_time = cli_get_time_sec();
+                            tui_engine_set_autorange(eng, true, eng->auto_range_threshold);
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Auto-range: ON (Reset View)");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case ':':
-                            st.cmd_active = true;
-                            st.cmd_len = 0;
-                            st.cmd_buf[0] = '\0';
+                            st->cmd_active = true;
+                            st->cmd_len = 0;
+                            st->cmd_buf[0] = '\0';
                             break;
                         case '?':
-                            st.modal = MODAL_HELP;
+                            st->modal = MODAL_HELP;
                             break;
                         case 'p':
                         case 'P':
-                            st.palette = (histo_palette_t)((st.palette + 1) % HISTO_PALETTE_COUNT);
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Colormap: %s", histo_palette_name(st.palette));
-                            st.status_msg_time = cli_get_time_sec();
+                            st->palette = (histo_palette_t)((st->palette + 1) % HISTO_PALETTE_COUNT);
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Colormap: %s", histo_palette_name(st->palette));
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case 'l':
-                            if (eng.is_2d) {
-                                st.log_z = !st.log_z;
+                            if (eng->is_2d) {
+                                st->log_z = !st->log_z;
                             } else {
-                                st.scale_mode = (st.scale_mode == SCALE_LINEAR) ? SCALE_LOG_Y :
-                                                (st.scale_mode == SCALE_LOG_Y) ? SCALE_LOG_X :
-                                                (st.scale_mode == SCALE_LOG_X) ? SCALE_LOG_LOG : SCALE_LINEAR;
-                                if (st.scale_mode == SCALE_LOG_X || st.scale_mode == SCALE_LOG_LOG) {
-                                    tui_engine_rebuild_1d_log(&eng, 50, NULL);
+                                st->scale_mode = (st->scale_mode == SCALE_LINEAR) ? SCALE_LOG_Y :
+                                                (st->scale_mode == SCALE_LOG_Y) ? SCALE_LOG_X :
+                                                (st->scale_mode == SCALE_LOG_X) ? SCALE_LOG_LOG : SCALE_LINEAR;
+                                if (st->scale_mode == SCALE_LOG_X || st->scale_mode == SCALE_LOG_LOG) {
+                                    tui_engine_rebuild_1d_log(eng, 50, NULL);
                                 } else {
-                                    tui_engine_rebuild_1d(&eng, 50, 0, 0, NULL);
+                                    tui_engine_rebuild_1d(eng, 50, 0, 0, NULL);
                                 }
-                                if (st.paused && st.frozen_snapshot) {
-                                    histo_destroy(st.frozen_snapshot);
-                                    if (st.scale_mode == SCALE_LOG_X || st.scale_mode == SCALE_LOG_LOG) {
-                                        tui_engine_rebuild_1d_log(&eng, 50, &st.frozen_snapshot);
+                                if (st->paused && st->frozen_snapshot) {
+                                    histo_destroy(st->frozen_snapshot);
+                                    if (st->scale_mode == SCALE_LOG_X || st->scale_mode == SCALE_LOG_LOG) {
+                                        tui_engine_rebuild_1d_log(eng, 50, &st->frozen_snapshot);
                                     } else {
-                                        tui_engine_rebuild_1d(&eng, 50, 0, 0, &st.frozen_snapshot);
+                                        tui_engine_rebuild_1d(eng, 50, 0, 0, &st->frozen_snapshot);
                                     }
                                 }
                             }
                             break;
                         case 'g':
                         case 'G':
-                            st.show_legend = !st.show_legend;
+                            st->show_legend = !st->show_legend;
                             break;
                         case 'y':
                         case 'Y':
-                            st.show_y_axis = !st.show_y_axis;
+                            st->show_y_axis = !st->show_y_axis;
                             break;
                         case 'k':
-                            if (!eng.is_2d) st.show_kde = !st.show_kde;
+                            if (!eng->is_2d) st->show_kde = !st->show_kde;
                             break;
                         case 'f':
-                            if (!eng.is_2d) st.show_fit = !st.show_fit;
+                            if (!eng->is_2d) st->show_fit = !st->show_fit;
                             break;
                         case 'a':
                         case 'A':
-                            if (!eng.is_2d) {
-                                tui_engine_set_autorange(&eng, !eng.auto_range, eng.auto_range_threshold);
-                                snprintf(st.status_msg, sizeof(st.status_msg), "Auto-range: %s", eng.auto_range ? "ON" : "OFF");
-                                st.status_msg_time = cli_get_time_sec();
+                            if (!eng->is_2d) {
+                                tui_engine_set_autorange(eng, !eng->auto_range, eng->auto_range_threshold);
+                                snprintf(st->status_msg, sizeof(st->status_msg), "Auto-range: %s", eng->auto_range ? "ON" : "OFF");
+                                st->status_msg_time = cli_get_time_sec();
                             }
                             break;
                         case 'e':
-                            if (!eng.is_2d) st.show_errors = !st.show_errors;
+                            if (!eng->is_2d) st->show_errors = !st->show_errors;
                             break;
                         case 'C':
-                            st.monochrome = !st.monochrome;
+                            st->monochrome = !st->monochrome;
                             break;
                         case 'c':
-                            tui_engine_clear(&eng);
-                            if (st.frozen_snapshot) {
-                                histo_destroy(st.frozen_snapshot);
-                                st.frozen_snapshot = NULL;
+                            tui_engine_clear(eng);
+                            if (st->frozen_snapshot) {
+                                histo_destroy(st->frozen_snapshot);
+                                st->frozen_snapshot = NULL;
                             }
-                            if (st.frozen_snapshot_2d) {
-                                histo2d_destroy(st.frozen_snapshot_2d);
-                                st.frozen_snapshot_2d = NULL;
+                            if (st->frozen_snapshot_2d) {
+                                histo2d_destroy(st->frozen_snapshot_2d);
+                                st->frozen_snapshot_2d = NULL;
                             }
-                            snprintf(st.status_msg, sizeof(st.status_msg), "Cleared data");
-                            st.status_msg_time = cli_get_time_sec();
+                            snprintf(st->status_msg, sizeof(st->status_msg), "Cleared data");
+                            st->status_msg_time = cli_get_time_sec();
                             break;
                         case 'r':
-                            if (!eng.is_2d) tui_engine_rebuild_1d(&eng, (nbins > 10) ? nbins / 2 : 5, 0, 0, NULL);
+                            if (!eng->is_2d) tui_engine_rebuild_1d(eng, ((eng->live_1d ? histo_nbins(eng->live_1d) : 50) > 10) ? (eng->live_1d ? histo_nbins(eng->live_1d) : 50) / 2 : 5, 0, 0, NULL);
                             break;
                         case 'R':
-                            if (!eng.is_2d) tui_engine_rebuild_1d(&eng, nbins * 2, 0, 0, NULL);
+                            if (!eng->is_2d) tui_engine_rebuild_1d(eng, (eng->live_1d ? histo_nbins(eng->live_1d) : 50) * 2, 0, 0, NULL);
                             break;
                         default:
                             break;
@@ -1281,247 +1560,297 @@ int histo_cli_top(int argc, char **argv, FILE *out, FILE *err) {
 
         int cols = term_cols - 1;
         int rows = term_rows;
-
-        // Viewport rows budget
-        int viewport_rows = st.compact_header ? (rows - 4) : (rows - 7);
+        int viewport_rows = st->compact_header ? (rows - 4) : (rows - 7);
         if (viewport_rows < 3) viewport_rows = 3;
 
-        if (st.auto_bins && !eng.is_2d) {
+        if (st->auto_bins && !eng->is_2d) {
             uint32_t target_nb = (viewport_rows > 3) ? (uint32_t)viewport_rows : 10;
-            histo_t *active = st.paused ? st.frozen_snapshot : eng.live_1d;
+            histo_t *active = st->paused ? st->frozen_snapshot : eng->live_1d;
             if (active && histo_nbins(active) != target_nb) {
-                tui_engine_rebuild_1d(&eng, target_nb, 0, 0, st.paused ? &st.frozen_snapshot : NULL);
+                tui_engine_rebuild_1d(eng, target_nb, 0, 0, st->paused ? &st->frozen_snapshot : NULL);
             }
         }
 
         histo_t *snap = NULL;
         histo2d_t *snap_2d = NULL;
-        uint64_t n_entries = 0;
-        double tot_w = 0.0;
-
-        if (eng.is_2d) {
-            snap_2d = tui_engine_get_snapshot_2d(&eng);
-            n_entries = snap_2d ? histo2d_num_entries(snap_2d) : 0;
-            tot_w = snap_2d ? histo2d_total_weight(snap_2d) : 0.0;
+        if (eng->is_2d) {
+            snap_2d = tui_engine_get_snapshot_2d(eng);
         } else {
-            snap = st.paused ? st.frozen_snapshot : tui_engine_get_snapshot_1d(&eng);
-            n_entries = snap ? histo_num_entries(snap) : 0;
-            tot_w = snap ? histo_total_weight(snap) : 0.0;
+            snap = st->paused ? st->frozen_snapshot : tui_engine_get_snapshot_1d(eng);
         }
 
-        tui_frame_clear(&frame);
-        tui_frame_puts(&frame, "\033[H"); // Cursor home
-
-        // Row 1: Top border with badge
-        char badge[96] = "";
-        if (st.paused) {
-            if (eng.has_weights) {
-                snprintf(badge, sizeof(badge), "[PAUSED | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
-            } else {
-                snprintf(badge, sizeof(badge), "[PAUSED | N=%lu]", (unsigned long)n_entries);
-            }
-        } else if (tui_engine_is_finished(&eng)) {
-            if (eng.has_weights) {
-                snprintf(badge, sizeof(badge), "[EOF | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
-            } else {
-                snprintf(badge, sizeof(badge), "[EOF | N=%lu]", (unsigned long)n_entries);
-            }
-        } else {
-            double rate = eng.current_rate_ops;
-            char rate_str[32];
-            if (rate >= 1e6) snprintf(rate_str, sizeof(rate_str), "%.1fM/s", rate / 1e6);
-            else if (rate >= 1e3) snprintf(rate_str, sizeof(rate_str), "%.1fk/s", rate / 1e3);
-            else snprintf(rate_str, sizeof(rate_str), "%.0f/s", rate);
-
-            if (eng.has_weights) {
-                snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu | W=%.2f]", rate_str, (unsigned long)n_entries, tot_w);
-            } else {
-                snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu]", rate_str, (unsigned long)n_entries);
-            }
-        }
-        render_top_border(&frame, eng.is_2d ? "libhisto top (2D)" : "libhisto top", badge, cols);
-
-        if (st.compact_header) {
-            char stats_buf[256];
-            if (eng.is_2d) {
-                if (snap_2d && n_entries > 0) {
-                    histo2d_axis_t ax, ay;
-                    histo2d_axis_x(snap_2d, &ax);
-                    histo2d_axis_y(snap_2d, &ay);
-                    snprintf(stats_buf, sizeof(stats_buf), "[2D] X:[%.1f,%.1f] Y:[%.1f,%.1f] │ N=%lu │ %s │ Pal:%s",
-                             ax.min, ax.max, ay.min, ay.max, (unsigned long)n_entries,
-                             st.log_z ? "LOG-Z" : "LIN", histo_palette_name(st.palette));
-                } else {
-                    snprintf(stats_buf, sizeof(stats_buf), "Waiting for 2D stream...");
-                }
-            } else {
-                if (snap && n_entries > 0) {
-                    double mean = 0, sdev = 0, med = 0, p95 = 0;
-                    histo_mean(snap, &mean);
-                    histo_std_dev(snap, &sdev);
-                    histo_median(snap, &med);
-                    histo_quantile(snap, 0.95, &p95);
-                    snprintf(stats_buf, sizeof(stats_buf), "[Col %d] Mean: %.2f ± %.2f │ Med: %.2f │ P95: %.2f │ N=%lu │ Pal:%s",
-                             eng.val_col, mean, sdev, med, p95, (unsigned long)n_entries, histo_palette_name(st.palette));
-                } else {
-                    snprintf(stats_buf, sizeof(stats_buf), "Waiting for stream...");
-                }
-            }
-            tui_render_row(&frame, stats_buf, cols, true);
-            render_divider(&frame, cols);
-        } else {
-            // Row 2: Stats summary
-            char stats_buf[256];
-            if (eng.is_2d) {
-                if (snap_2d && n_entries > 0) {
-                    histo2d_axis_t ax, ay;
-                    histo2d_axis_x(snap_2d, &ax);
-                    histo2d_axis_y(snap_2d, &ay);
-                    snprintf(stats_buf, sizeof(stats_buf),
-                             "X: [%.2f, %.2f] %ux │ Y: [%.2f, %.2f] %uy │ Entries: %lu │ Weight: %.2f",
-                             ax.min, ax.max, histo2d_nbins_x(snap_2d),
-                             ay.min, ay.max, histo2d_nbins_y(snap_2d),
-                             (unsigned long)n_entries, tot_w);
-                } else {
-                    snprintf(stats_buf, sizeof(stats_buf), "Waiting for streaming 'x y' samples...");
-                }
-            } else {
-                if (snap && n_entries > 0) {
-                    double mean = 0, sdev = 0, med = 0, iqr = 0, p95 = 0, p99 = 0;
-                    histo_mean(snap, &mean);
-                    histo_std_dev(snap, &sdev);
-                    histo_median(snap, &med);
-                    histo_iqr(snap, &iqr);
-                    histo_quantile(snap, 0.95, &p95);
-                    histo_quantile(snap, 0.99, &p99);
-                    snprintf(stats_buf, sizeof(stats_buf), "Mean: %.2f ± %.2f │ Med: %.2f │ IQR: %.2f │ P95: %.2f │ P99: %.2f",
-                             mean, sdev, med, iqr, p95, p99);
-                } else {
-                    snprintf(stats_buf, sizeof(stats_buf), "Waiting for streaming samples...");
-                }
-            }
-            tui_render_row(&frame, stats_buf, cols, true);
-
-            // Row 3: Divider
-            render_divider(&frame, cols);
-
-            // Row 4: Subheader
-            char subhdr[384];
-            if (eng.is_2d) {
-                if (snap_2d) {
-                    histo2d_axis_t ax, ay;
-                    histo2d_axis_x(snap_2d, &ax);
-                    histo2d_axis_y(snap_2d, &ay);
-                    snprintf(subhdr, sizeof(subhdr), "2D Heatmap │ X: %u bins [%.1f, %.1f] │ Y: %u bins [%.1f, %.1f] │ Pal: %s │ %s %s",
-                             histo2d_nbins_x(snap_2d), ax.min, ax.max,
-                             histo2d_nbins_y(snap_2d), ay.min, ay.max,
-                             histo_palette_name(st.palette),
-                             st.log_z ? "LOG-Z" : "LIN",
-                             st.show_legend ? "│ Legend: ON" : "");
-                } else {
-                    snprintf(subhdr, sizeof(subhdr), "Initializing 2D...");
-                }
-            } else if (snap) {
-                double r_min = 0, r_max = 0;
-                histo_range(snap, &r_min, &r_max);
-                uint32_t nb = histo_nbins(snap);
-                const char *sc = (st.scale_mode == SCALE_LOG_Y) ? "LOG-Y" :
-                                 (st.scale_mode == SCALE_LOG_X) ? "LOG-X" :
-                                 (st.scale_mode == SCALE_LOG_LOG) ? "LOG-LOG" : "LIN";
-                char kde_tag[64] = "";
-                char fit_tag[64] = "";
-                if (st.show_kde && n_entries >= 5) {
-                    histo_kde_t *sub_kde = histo_kde_create_from_histo(snap, NULL);
-                    if (sub_kde) {
-                        double bw = histo_kde_get_bandwidth(sub_kde);
-                        snprintf(kde_tag, sizeof(kde_tag), "│ KDE: Gauss(h=%.2g) ", bw);
-                        histo_kde_destroy(sub_kde);
-                    } else {
-                        snprintf(kde_tag, sizeof(kde_tag), "│ KDE ");
-                    }
-                }
-                if (st.show_fit && n_entries >= 5) {
-                    histo_fit_result_t *sub_fit = NULL;
-                    histo_fit_model(snap, HISTO_FIT_MODEL_GAUSSIAN, NULL, NULL, &sub_fit);
-                    if (sub_fit && sub_fit->converged) {
-                        snprintf(fit_tag, sizeof(fit_tag), "│ Fit: μ=%.2f σ=%.2f ", sub_fit->params[1], sub_fit->params[2]);
-                        histo_fit_result_destroy(sub_fit);
-                    } else {
-                        if (sub_fit) histo_fit_result_destroy(sub_fit);
-                        snprintf(fit_tag, sizeof(fit_tag), "│ Fit: Gauss ");
-                    }
-                }
-                char err_tag[32] = "";
-                if (st.show_errors) snprintf(err_tag, sizeof(err_tag), "│ Err: ON ");
-                char yaxis_tag[32] = "";
-                if (st.show_y_axis) snprintf(yaxis_tag, sizeof(yaxis_tag), "│ Axis: ON ");
-                char col_tag[32] = "";
-                if (eng.val_col > 1) snprintf(col_tag, sizeof(col_tag), "Col:%d │ ", eng.val_col);
-                char win_tag[32] = "";
-                if (eng.window_size > 0) snprintf(win_tag, sizeof(win_tag), "Win:%zu │ ", eng.window_size);
-
-                snprintf(subhdr, sizeof(subhdr), "%s%sRange: [%.2f, %.2f] │ Bins: %u │ Scale: %s │ Pal: %s │ Auto: %s %s%s%s%s",
-                         col_tag, win_tag, r_min, r_max, nb, sc,
-                         histo_palette_name(st.palette),
-                         eng.auto_range ? "ON" : "OFF",
-                         kde_tag, fit_tag, err_tag, yaxis_tag);
-            } else {
-                snprintf(subhdr, sizeof(subhdr), "Initializing...");
-            }
-            tui_render_row(&frame, subhdr, cols, true);
-        }
-
-        if (st.modal == MODAL_HELP) {
-            render_help_viewport(&frame, &st, cols, viewport_rows);
-        } else if (eng.is_2d) {
-            render_2d_heatmap_viewport(&frame, &st, snap_2d, cols, viewport_rows);
-        } else {
-            render_1d_bars_viewport(&frame, &st, snap, cols, viewport_rows);
-        }
-
-        // Row rows - 2: Divider
-        render_divider(&frame, cols);
-
-        // Row rows - 1: Footer / Command
-        if (st.cmd_active) {
-            char cmd_line[300];
-            snprintf(cmd_line, sizeof(cmd_line), ":%s\033[7m \033[0m", st.cmd_buf);
-            tui_render_row(&frame, cmd_line, cols, true);
-        } else if (st.status_msg[0] != '\0' && (cli_get_time_sec() - st.status_msg_time < 3.0)) {
-            char status_row[256];
-            snprintf(status_row, sizeof(status_row), ">> %s", st.status_msg);
-            tui_render_row(&frame, status_row, cols, true);
-        } else {
-            const char *hints = eng.is_2d ?
-                "[Space] Freeze  [+/-] Zoom  [←↑→↓] Pan  [l] Log-Z  [p] Pal  [g] Legend  [:] Cmd  [?] Help  [q] Quit" :
-                "[Space] Freeze  [+/-] Zoom  [Tab] Col  [w] Win  [s] Save  [H] Compact  [B] Auto-Bins  [:] Cmd  [?] Help";
-            tui_render_row(&frame, hints, cols, true);
-        }
-
-        // Row rows: Bottom border (no trailing newline to avoid scrolling on final cell)
-        render_bottom_border(&frame, cols, false);
-        tui_frame_puts(&frame, "\033[J"); // Erase below in case window grew or shrank
-
+        tui_compose_frame(&frame, eng, st, snap, snap_2d, cols, rows, top_opts);
         tui_frame_flush(&frame, stdout);
 
-        if (!st.paused && snap) {
-            histo_destroy(snap);
-        }
-        if (!st.paused && snap_2d) {
-            histo2d_destroy(snap_2d);
-        }
-    }
-
-    if (st.frozen_snapshot) {
-        histo_destroy(st.frozen_snapshot);
-    }
-    if (st.frozen_snapshot_2d) {
-        histo2d_destroy(st.frozen_snapshot_2d);
+        if (!st->paused && snap) histo_destroy(snap);
+        if (!st->paused && snap_2d) histo2d_destroy(snap_2d);
     }
 
     tui_frame_free(&frame);
+}
+
+/* ========================================================================= */
+/* Public Programmatic C API (include/histo/top.h)                           */
+/* ========================================================================= */
+
+struct histo_top {
+    tui_engine_t        eng;
+    tui_state_t         st;
+    histo_top_options_t opts;
+};
+
+static bool validate_top_options(const histo_top_options_t *opts, histo_top_options_t *resolved) {
+    *resolved = histo_top_default_options();
+    if (!opts) return true;
+    if (opts->struct_size != 0 && opts->struct_size != sizeof(histo_top_options_t)) return false;
+    if (opts->num_annotations > 0 && !opts->annotations) return false;
+    *resolved = *opts;
+    if (resolved->nbins == 0) resolved->nbins = 50;
+    if (resolved->min_val >= resolved->max_val) {
+        resolved->min_val = 0.0;
+        resolved->max_val = 100.0;
+    }
+    if (resolved->refresh_ms <= 0) resolved->refresh_ms = 33;
+    return true;
+}
+
+histo_top_options_t histo_top_default_options(void) {
+    histo_top_options_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.struct_size = (uint32_t)sizeof(histo_top_options_t);
+    opts.title = NULL;
+    opts.palette = HISTO_PALETTE_VIRIDIS;
+    opts.is_2d = false;
+    opts.nbins = 50;
+    opts.min_val = 0.0;
+    opts.max_val = 100.0;
+    opts.auto_range = true;
+    opts.show_kde = false;
+    opts.show_fit = false;
+    opts.show_errors = false;
+    opts.monochrome = false;
+    opts.compact_header = false;
+    opts.refresh_ms = 33;
+    opts.window_size = 0;
+    opts.decay_lambda = 0.0;
+    opts.stats_mode = HISTO_STATS_DEFAULT;
+    opts.annotations = NULL;
+    opts.num_annotations = 0;
+    return opts;
+}
+
+histo_top_t* histo_top_create(const histo_top_options_t *opts) {
+    histo_top_options_t resolved;
+    if (!validate_top_options(opts, &resolved)) return NULL;
+
+    histo_top_t *top = (histo_top_t *)calloc(1, sizeof(histo_top_t));
+    if (!top) return NULL;
+    top->opts = resolved;
+
+    uint32_t flags = HISTO_FLAG_TRACK_SUMW2 | HISTO_FLAG_EXACT_MOMENTS;
+    if (!tui_engine_init_push(&top->eng, resolved.is_2d, resolved.nbins,
+                              resolved.min_val, resolved.max_val, flags, true)) {
+        free(top);
+        return NULL;
+    }
+
+    top->eng.auto_range = resolved.auto_range;
+    if (resolved.window_size > 0) {
+        tui_engine_set_window(&top->eng, resolved.window_size, NULL, NULL);
+    }
+    if (resolved.decay_lambda > 0.0) {
+        tui_engine_set_decay(&top->eng, resolved.decay_lambda);
+    }
+
+    top->st.view_mode = resolved.is_2d ? VIEW_2D_HEATMAP : VIEW_1D_BARS;
+    top->st.palette = resolved.palette;
+    top->st.show_kde = resolved.show_kde;
+    top->st.show_fit = resolved.show_fit;
+    top->st.show_errors = resolved.show_errors;
+    top->st.monochrome = resolved.monochrome;
+    top->st.compact_header = resolved.compact_header;
+    return top;
+}
+
+void histo_top_destroy(histo_top_t *top) {
+    if (!top) return;
+    histo_top_stop(top);
+    if (top->st.frozen_snapshot) histo_destroy(top->st.frozen_snapshot);
+    if (top->st.frozen_snapshot_2d) histo2d_destroy(top->st.frozen_snapshot_2d);
+    tui_engine_free(&top->eng);
+    free(top);
+}
+
+histo_status_t histo_top_push(histo_top_t *top, double x, double weight) {
+    if (!top || top->eng.is_2d) return HISTO_ERR_INVALID_ARG;
+    return tui_engine_push_1d(&top->eng, x, weight) ? HISTO_OK : HISTO_ERR_INVALID_ARG;
+}
+
+histo_status_t histo_top_push_n(histo_top_t *top, size_t n, const double *x, const double *weights) {
+    if (!top || top->eng.is_2d || (n > 0 && !x)) return HISTO_ERR_INVALID_ARG;
+    return tui_engine_push_n_1d(&top->eng, n, x, weights) ? HISTO_OK : HISTO_ERR_INVALID_ARG;
+}
+
+histo_status_t histo_top_push_2d(histo_top_t *top, double x, double y, double weight) {
+    if (!top || !top->eng.is_2d) return HISTO_ERR_INVALID_ARG;
+    return tui_engine_push_2d(&top->eng, x, y, weight) ? HISTO_OK : HISTO_ERR_INVALID_ARG;
+}
+
+histo_status_t histo_top_update_1d(histo_top_t *top, const histo_t *snapshot) {
+    if (!top || !snapshot || top->eng.is_2d) return HISTO_ERR_INVALID_ARG;
+    return tui_engine_set_snapshot_1d(&top->eng, snapshot) ? HISTO_OK : HISTO_ERR_NOMEM;
+}
+
+histo_status_t histo_top_update_2d(histo_top_t *top, const histo2d_t *snapshot) {
+    if (!top || !snapshot || !top->eng.is_2d) return HISTO_ERR_INVALID_ARG;
+    return tui_engine_set_snapshot_2d(&top->eng, snapshot) ? HISTO_OK : HISTO_ERR_NOMEM;
+}
+
+histo_status_t histo_top_run(histo_top_t *top) {
+    if (!top) return HISTO_ERR_INVALID_ARG;
+    if (!tui_term_init() || !tui_term_raw_enter()) {
+        return HISTO_ERR_INVALID_ARG;
+    }
+    top->eng.running = true;
+    tui_run_event_loop(&top->eng, &top->st, &top->opts);
     tui_term_restore();
-    tui_engine_free(&eng);
-    if (in_fp != stdin) fclose(in_fp);
-    return 0;
+    return HISTO_OK;
+}
+
+void histo_top_stop(histo_top_t *top) {
+    if (!top) return;
+    histo_mutex_lock(&top->eng.mutex);
+    top->eng.running = false;
+    histo_mutex_unlock(&top->eng.mutex);
+}
+
+bool histo_top_is_running(const histo_top_t *top) {
+    if (!top) return false;
+    return top->eng.running;
+}
+
+histo_status_t histo_top_view_1d(const histo_t *h, const histo_top_options_t *opts) {
+    if (!h) return HISTO_ERR_INVALID_ARG;
+    histo_top_options_t resolved;
+    if (!validate_top_options(opts, &resolved)) return HISTO_ERR_INVALID_ARG;
+    resolved.is_2d = false;
+    resolved.auto_range = false;
+
+    histo_top_t *top = histo_top_create(&resolved);
+    if (!top) return HISTO_ERR_NOMEM;
+    histo_status_t st = histo_top_update_1d(top, h);
+    if (st == HISTO_OK) {
+        top->eng.finished_reading = true;
+        st = histo_top_run(top);
+    }
+    histo_top_destroy(top);
+    return st;
+}
+
+histo_status_t histo_top_view_2d(const histo2d_t *h, const histo_top_options_t *opts) {
+    if (!h) return HISTO_ERR_INVALID_ARG;
+    histo_top_options_t resolved;
+    if (!validate_top_options(opts, &resolved)) return HISTO_ERR_INVALID_ARG;
+    resolved.is_2d = true;
+    resolved.auto_range = false;
+
+    histo_top_t *top = histo_top_create(&resolved);
+    if (!top) return HISTO_ERR_NOMEM;
+    histo_status_t st = histo_top_update_2d(top, h);
+    if (st == HISTO_OK) {
+        top->eng.finished_reading = true;
+        st = histo_top_run(top);
+    }
+    histo_top_destroy(top);
+    return st;
+}
+
+histo_status_t histo_top_render_frame_1d(const histo_t *h, const histo_top_options_t *opts,
+                                         int cols, int rows, char **out_str) {
+    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
+    *out_str = NULL;
+    histo_top_options_t resolved;
+    if (!validate_top_options(opts, &resolved)) return HISTO_ERR_INVALID_ARG;
+
+    if (cols <= 0) cols = 80;
+    if (rows <= 0) rows = 24;
+    if (cols < 40) cols = 40;
+    if (rows < 10) rows = 10;
+
+    tui_engine_t eng;
+    memset(&eng, 0, sizeof(eng));
+    eng.is_2d = false;
+    eng.val_col = 1;
+    eng.finished_reading = true;
+    eng.auto_range = resolved.auto_range;
+
+    tui_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.view_mode = VIEW_1D_BARS;
+    st.palette = resolved.palette;
+    st.show_kde = resolved.show_kde;
+    st.show_fit = resolved.show_fit;
+    st.show_errors = resolved.show_errors;
+    st.monochrome = resolved.monochrome;
+    st.compact_header = resolved.compact_header;
+
+    tui_frame_t frame;
+    tui_frame_init(&frame, 16384);
+    if (!frame.buf) return HISTO_ERR_NOMEM;
+
+    tui_compose_frame(&frame, &eng, &st, h, NULL, cols, rows, &resolved);
+
+    char *copy = (char *)malloc(frame.len + 1);
+    if (!copy) {
+        tui_frame_free(&frame);
+        return HISTO_ERR_NOMEM;
+    }
+    memcpy(copy, frame.buf, frame.len);
+    copy[frame.len] = '\0';
+    tui_frame_free(&frame);
+    *out_str = copy;
+    return HISTO_OK;
+}
+
+histo_status_t histo_top_render_frame_2d(const histo2d_t *h, const histo_top_options_t *opts,
+                                         int cols, int rows, char **out_str) {
+    if (!h || !out_str) return HISTO_ERR_INVALID_ARG;
+    *out_str = NULL;
+    histo_top_options_t resolved;
+    if (!validate_top_options(opts, &resolved)) return HISTO_ERR_INVALID_ARG;
+
+    if (cols <= 0) cols = 80;
+    if (rows <= 0) rows = 24;
+    if (cols < 40) cols = 40;
+    if (rows < 10) rows = 10;
+
+    tui_engine_t eng;
+    memset(&eng, 0, sizeof(eng));
+    eng.is_2d = true;
+    eng.finished_reading = true;
+    eng.auto_range = resolved.auto_range;
+
+    tui_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.view_mode = VIEW_2D_HEATMAP;
+    st.palette = resolved.palette;
+    st.monochrome = resolved.monochrome;
+    st.compact_header = resolved.compact_header;
+
+    tui_frame_t frame;
+    tui_frame_init(&frame, 16384);
+    if (!frame.buf) return HISTO_ERR_NOMEM;
+
+    tui_compose_frame(&frame, &eng, &st, NULL, h, cols, rows, &resolved);
+
+    char *copy = (char *)malloc(frame.len + 1);
+    if (!copy) {
+        tui_frame_free(&frame);
+        return HISTO_ERR_NOMEM;
+    }
+    memcpy(copy, frame.buf, frame.len);
+    copy[frame.len] = '\0';
+    tui_frame_free(&frame);
+    *out_str = copy;
+    return HISTO_OK;
 }

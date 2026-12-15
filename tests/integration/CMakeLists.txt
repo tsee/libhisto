@@ -30,6 +30,10 @@ if(LIBHISTO_BUILD_TOOLS)
     add_executable(test_cli test_cli.c)
     target_link_libraries(test_cli PRIVATE histocli unity)
     add_test(NAME test_cli COMMAND test_cli)
+
+    add_executable(test_top_api test_top_api.c)
+    target_link_libraries(test_top_api PRIVATE histocli unity)
+    add_test(NAME test_top_api COMMAND test_top_api)
 endif()
 
 # Integration Test: 2D Serialization & Wire Formats (V3 Binary & JSON)

@@ -86,11 +86,19 @@ typedef struct {
 /* Lifecycle */
 bool tui_engine_init(tui_engine_t *eng, FILE *in_stream, bool is_2d, uint32_t nbins, double rmin, double rmax, uint32_t flags, bool has_weights);
 bool tui_engine_init_shm(tui_engine_t *eng, const char *shm_path, bool is_2d, uint32_t nbins, double rmin, double rmax, uint32_t flags);
+bool tui_engine_init_push(tui_engine_t *eng, bool is_2d, uint32_t nbins, double rmin, double rmax, uint32_t flags, bool has_weights);
 void tui_engine_set_scale_input(tui_engine_t *eng, double scale_input);
 void tui_engine_set_binary(tui_engine_t *eng, bool is_binary);
 bool tui_engine_start(tui_engine_t *eng);
 void tui_engine_stop(tui_engine_t *eng);
 void tui_engine_free(tui_engine_t *eng);
+
+/* Thread-safe programmatic push & snapshot replacement */
+bool tui_engine_push_1d(tui_engine_t *eng, double x, double weight);
+bool tui_engine_push_n_1d(tui_engine_t *eng, size_t n, const double *x, const double *weights);
+bool tui_engine_push_2d(tui_engine_t *eng, double x, double y, double weight);
+bool tui_engine_set_snapshot_1d(tui_engine_t *eng, const histo_t *snapshot);
+bool tui_engine_set_snapshot_2d(tui_engine_t *eng, const histo2d_t *snapshot);
 
 /* Snapshot acquisition */
 histo_t *tui_engine_get_snapshot_1d(tui_engine_t *eng);

@@ -941,6 +941,107 @@ void tui_engine_free(tui_engine_t *eng) {
     histo_mutex_destroy(&eng->mutex);
 }
 
+bool tui_engine_init_push(tui_engine_t *eng, bool is_2d, uint32_t nbins, double rmin, double rmax, uint32_t flags, bool has_weights) {
+    return tui_engine_init(eng, NULL, is_2d, nbins, rmin, rmax, flags, has_weights);
+}
+
+static void tui_engine_update_rate_locked(tui_engine_t *eng, uint64_t added) {
+    eng->total_samples += added;
+    double now = get_time_now_sec();
+    if (eng->last_time_sec <= 0.0) {
+        eng->last_time_sec = now;
+        eng->last_sample_count = eng->total_samples;
+    } else if (now - eng->last_time_sec >= 0.25) {
+        uint64_t diff = eng->total_samples - eng->last_sample_count;
+        eng->current_rate_ops = (double)diff / (now - eng->last_time_sec);
+        eng->last_time_sec = now;
+        eng->last_sample_count = eng->total_samples;
+    }
+}
+
+bool tui_engine_push_1d(tui_engine_t *eng, double x, double weight) {
+    if (!eng || eng->is_2d) return false;
+    histo_mutex_lock(&eng->mutex);
+    if (!eng->live_1d) {
+        histo_mutex_unlock(&eng->mutex);
+        return false;
+    }
+    double val = x * eng->scale_input;
+    histo_fill_w(eng->live_1d, val, weight);
+    reservoir_push(&eng->reservoir, &val, 1, weight);
+    tui_engine_update_rate_locked(eng, 1);
+    histo_mutex_unlock(&eng->mutex);
+    return true;
+}
+
+bool tui_engine_push_n_1d(tui_engine_t *eng, size_t n, const double *x, const double *weights) {
+    if (!eng || eng->is_2d || (n > 0 && !x)) return false;
+    if (n == 0) return true;
+    histo_mutex_lock(&eng->mutex);
+    if (!eng->live_1d) {
+        histo_mutex_unlock(&eng->mutex);
+        return false;
+    }
+    if (eng->scale_input == 1.0) {
+        histo_fill_n(eng->live_1d, n, x, weights);
+        for (size_t i = 0; i < n; ++i) {
+            double w = weights ? weights[i] : 1.0;
+            reservoir_push(&eng->reservoir, &x[i], 1, w);
+        }
+    } else {
+        for (size_t i = 0; i < n; ++i) {
+            double val = x[i] * eng->scale_input;
+            double w = weights ? weights[i] : 1.0;
+            histo_fill_w(eng->live_1d, val, w);
+            reservoir_push(&eng->reservoir, &val, 1, w);
+        }
+    }
+    tui_engine_update_rate_locked(eng, (uint64_t)n);
+    histo_mutex_unlock(&eng->mutex);
+    return true;
+}
+
+bool tui_engine_push_2d(tui_engine_t *eng, double x, double y, double weight) {
+    if (!eng || !eng->is_2d) return false;
+    histo_mutex_lock(&eng->mutex);
+    if (!eng->live_2d) {
+        histo_mutex_unlock(&eng->mutex);
+        return false;
+    }
+    double cols[2];
+    cols[0] = x * eng->scale_input;
+    cols[1] = y * eng->scale_input;
+    histo2d_fill_w(eng->live_2d, cols[0], cols[1], weight);
+    reservoir_push(&eng->reservoir, cols, 2, weight);
+    tui_engine_update_rate_locked(eng, 1);
+    histo_mutex_unlock(&eng->mutex);
+    return true;
+}
+
+bool tui_engine_set_snapshot_1d(tui_engine_t *eng, const histo_t *snapshot) {
+    if (!eng || !snapshot || eng->is_2d) return false;
+    histo_t *cloned = histo_clone(snapshot, false);
+    if (!cloned) return false;
+    histo_mutex_lock(&eng->mutex);
+    if (eng->live_1d) histo_destroy(eng->live_1d);
+    eng->live_1d = cloned;
+    eng->total_samples = histo_num_entries(cloned);
+    histo_mutex_unlock(&eng->mutex);
+    return true;
+}
+
+bool tui_engine_set_snapshot_2d(tui_engine_t *eng, const histo2d_t *snapshot) {
+    if (!eng || !snapshot || !eng->is_2d) return false;
+    histo2d_t *cloned = histo2d_clone(snapshot, false);
+    if (!cloned) return false;
+    histo_mutex_lock(&eng->mutex);
+    if (eng->live_2d) histo2d_destroy(eng->live_2d);
+    eng->live_2d = cloned;
+    eng->total_samples = histo2d_num_entries(cloned);
+    histo_mutex_unlock(&eng->mutex);
+    return true;
+}
+
 static int double_cmp(const void *a, const void *b) {
     double da = *(const double *)a;
     double db = *(const double *)b;
