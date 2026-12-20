@@ -508,10 +508,7 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
 
 static void render_1d_sparkline(histo_strbuf_t *sb, const histo_t *h, const histo_plot_options_t *opts) {
     static const char *const SPARKLINE_UNICODE[9] = {
-        " ", " ", "▂", "▃", "▄", "▅", "▆", "▇", "█"
-    };
-    static const char *const SPARKLINE_ASCII[9] = {
-        " ", ".", "_", "-", "~", "=", "*", "#", "^"
+        " ", "\xe2\x96\x81", "▂", "▃", "▄", "▅", "▆", "▇", "█"
     };
 
     uint32_t nbins = histo_nbins(h);
@@ -523,7 +520,6 @@ static void render_1d_sparkline(histo_strbuf_t *sb, const histo_t *h, const hist
     }
 
     double max_scaled = (opts->log_scale && max_content > 0.0) ? log10(max_content + 1.0) : max_content;
-    bool is_ascii = (opts->style == HISTO_PLOT_STYLE_ASCII);
 
     for (uint32_t i = 0; i < nbins; ++i) {
         double content = 0.0;
@@ -549,7 +545,7 @@ static void render_1d_sparkline(histo_strbuf_t *sb, const histo_t *h, const hist
             sb_puts(sb, color_ansi);
         }
 
-        sb_puts(sb, is_ascii ? SPARKLINE_ASCII[level] : SPARKLINE_UNICODE[level]);
+        sb_puts(sb, SPARKLINE_UNICODE[level]);
 
         if (opts->use_color) {
             sb_puts(sb, "\033[0m");

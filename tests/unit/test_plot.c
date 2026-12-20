@@ -376,8 +376,24 @@ void test_plot_infinite_and_nan_bins_are_safe(void) {
     histo2d_destroy(h2);
 }
 
+void test_plot_sparkline_lowest_level_is_visible(void) {
+    histo_t *h = histo_create_uniform(2, 0.0, 2.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill_w(h, 0.5, 1.0);
+    histo_fill_w(h, 1.5, 1000.0);
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.style = HISTO_PLOT_STYLE_SPARKLINE;
+    opts.stats_mode = HISTO_STATS_NONE;
+    char *out = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\xe2\x96\x81"));
+    histo_free_buffer(out);
+    histo_destroy(h);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_plot_sparkline_lowest_level_is_visible);
     RUN_TEST(test_plot_infinite_and_nan_bins_are_safe);
     RUN_TEST(test_plot_defaults_and_styles);
     RUN_TEST(test_plot_1d_styles_and_options);
