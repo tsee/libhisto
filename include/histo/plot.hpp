@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -120,6 +121,16 @@ inline histo_plot_options_t ToCPlotOptions(
   return c_opts;
 }
 
+struct BufferGuard {
+  void* ptr = nullptr;
+  explicit BufferGuard(void* p) noexcept : ptr(p) {}
+  ~BufferGuard() noexcept {
+    if (ptr) histo_free_buffer(ptr);
+  }
+  BufferGuard(const BufferGuard&) = delete;
+  BufferGuard& operator=(const BufferGuard&) = delete;
+};
+
 }  // namespace detail
 
 /**
@@ -130,16 +141,23 @@ inline Result<std::string> Plot(const HistogramView& h,
   if (!h.is_valid()) {
     return Status(StatusCode::kInvalidArgument);
   }
-  std::vector<histo_annotation_t> c_anns;
-  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
-  char* out = nullptr;
-  histo_status_t st = histo_plot_1d_string(h.c_handle(), &c_opts, &out);
-  if (st != HISTO_OK || !out) {
-    return Status(st);
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    std::vector<histo_annotation_t> c_anns;
+    histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+    char* out = nullptr;
+    histo_status_t st = histo_plot_1d_string(h.c_handle(), &c_opts, &out);
+    if (st != HISTO_OK || !out) {
+      return Status(st);
+    }
+    detail::BufferGuard guard(out);
+    return std::string(out);
+#if defined(__cpp_exceptions)
+  } catch (const std::bad_alloc&) {
+    return Status(StatusCode::kOutOfMemory);
   }
-  std::string result(out);
-  histo_free_buffer(out);
-  return result;
+#endif
 }
 
 /**
@@ -158,16 +176,23 @@ inline Result<std::string> Plot(const Histogram2DView& h,
   if (!h.is_valid()) {
     return Status(StatusCode::kInvalidArgument);
   }
-  std::vector<histo_annotation_t> c_anns;
-  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
-  char* out = nullptr;
-  histo_status_t st = histo_plot_2d_string(h.c_handle(), &c_opts, &out);
-  if (st != HISTO_OK || !out) {
-    return Status(st);
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    std::vector<histo_annotation_t> c_anns;
+    histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+    char* out = nullptr;
+    histo_status_t st = histo_plot_2d_string(h.c_handle(), &c_opts, &out);
+    if (st != HISTO_OK || !out) {
+      return Status(st);
+    }
+    detail::BufferGuard guard(out);
+    return std::string(out);
+#if defined(__cpp_exceptions)
+  } catch (const std::bad_alloc&) {
+    return Status(StatusCode::kOutOfMemory);
   }
-  std::string result(out);
-  histo_free_buffer(out);
-  return result;
+#endif
 }
 
 /**
@@ -205,17 +230,24 @@ inline Result<std::vector<uint8_t>> PlotBuffer(
   if (!h.is_valid()) {
     return Status(StatusCode::kInvalidArgument);
   }
-  std::vector<histo_annotation_t> c_anns;
-  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
-  uint8_t* buf = nullptr;
-  size_t len = 0;
-  histo_status_t st = histo_plot_1d_buffer(h.c_handle(), &c_opts, &buf, &len);
-  if (st != HISTO_OK || !buf) {
-    return Status(st);
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    std::vector<histo_annotation_t> c_anns;
+    histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+    uint8_t* buf = nullptr;
+    size_t len = 0;
+    histo_status_t st = histo_plot_1d_buffer(h.c_handle(), &c_opts, &buf, &len);
+    if (st != HISTO_OK || !buf) {
+      return Status(st);
+    }
+    detail::BufferGuard guard(buf);
+    return std::vector<uint8_t>(buf, buf + len);
+#if defined(__cpp_exceptions)
+  } catch (const std::bad_alloc&) {
+    return Status(StatusCode::kOutOfMemory);
   }
-  std::vector<uint8_t> result(buf, buf + len);
-  histo_free_buffer(buf);
-  return result;
+#endif
 }
 
 /**
@@ -234,17 +266,24 @@ inline Result<std::vector<uint8_t>> PlotBuffer(
   if (!h.is_valid()) {
     return Status(StatusCode::kInvalidArgument);
   }
-  std::vector<histo_annotation_t> c_anns;
-  histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
-  uint8_t* buf = nullptr;
-  size_t len = 0;
-  histo_status_t st = histo_plot_2d_buffer(h.c_handle(), &c_opts, &buf, &len);
-  if (st != HISTO_OK || !buf) {
-    return Status(st);
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    std::vector<histo_annotation_t> c_anns;
+    histo_plot_options_t c_opts = detail::ToCPlotOptions(opts, &c_anns);
+    uint8_t* buf = nullptr;
+    size_t len = 0;
+    histo_status_t st = histo_plot_2d_buffer(h.c_handle(), &c_opts, &buf, &len);
+    if (st != HISTO_OK || !buf) {
+      return Status(st);
+    }
+    detail::BufferGuard guard(buf);
+    return std::vector<uint8_t>(buf, buf + len);
+#if defined(__cpp_exceptions)
+  } catch (const std::bad_alloc&) {
+    return Status(StatusCode::kOutOfMemory);
   }
-  std::vector<uint8_t> result(buf, buf + len);
-  histo_free_buffer(buf);
-  return result;
+#endif
 }
 
 /**
