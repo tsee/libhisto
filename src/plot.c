@@ -102,6 +102,14 @@ static int plot_strcasecmp(const char *a, const char *b) {
     return tolower((unsigned char)*a) - tolower((unsigned char)*b);
 }
 
+static int utf8_cols_n(const char *s, size_t n) {
+    int cols = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if ((((unsigned char)s[i]) & 0xC0) != 0x80) cols++;
+    }
+    return cols;
+}
+
 static bool validate_plot_options(const histo_plot_options_t *opts, histo_plot_options_t *resolved) {
     *resolved = histo_plot_default_options();
     if (!opts) return true;
@@ -263,6 +271,8 @@ static void render_stats_box(histo_strbuf_t *sb, const histo_t *h, double total_
             if (cells[ncells]) {
                 memcpy(cells[ncells], tmp, len + 1);
                 ncells++;
+            } else {
+                sb->oom = true;
             }
         }
     }
@@ -275,7 +285,10 @@ static void render_stats_box(histo_strbuf_t *sb, const histo_t *h, double total_
         size_t vlen = v ? strlen(v) : 0;
         size_t blen = klen + vlen + 4;
         char *cell = (char *)malloc(blen);
-        if (!cell) continue;
+        if (!cell) {
+            sb->oom = true;
+            continue;
+        }
         if (k && *k && v && *v) {
             snprintf(cell, blen, "%s: %s", k, v);
         } else if (k && *k) {
@@ -310,27 +323,35 @@ static void render_stats_box(histo_strbuf_t *sb, const histo_t *h, double total_
     size_t idx = 0;
     while (idx < ncells) {
         char line_buf[512];
-        int used = 0;
+        size_t used = 0;
+        int vis_len = 0;
+        line_buf[0] = '\0';
         size_t row_start = idx;
         while (idx < ncells) {
-            int clen = (int)strlen(cells[idx]);
-            int sep = (idx == row_start) ? 1 : 3; /* " " or " | " */
-            if (idx > row_start && used + sep + clen + 1 > inner_width) {
+            const char *cell = cells[idx];
+            size_t cell_bytes = strlen(cell);
+            const char *sep_str = (idx == row_start) ? " " : (is_ascii ? " | " : " │ ");
+            size_t sep_bytes = strlen(sep_str);
+            int sep_cols = (idx == row_start) ? 1 : 3;
+            int clen = utf8_cols_n(cell, cell_bytes);
+            if (idx > row_start && vis_len + sep_cols + clen + 1 > inner_width) {
                 break;
             }
-            if (idx == row_start) {
-                used += snprintf(line_buf + used, sizeof(line_buf) - (size_t)used, " %s", cells[idx]);
-            } else {
-                used += snprintf(line_buf + used, sizeof(line_buf) - (size_t)used,
-                                 is_ascii ? " | %s" : " │ %s", cells[idx]);
+            if (used + sep_bytes + cell_bytes + 1 > sizeof(line_buf)) {
+                if (idx > row_start) break;
+                /* Overlong first cell: truncate on a UTF-8 boundary. */
+                cell_bytes = sizeof(line_buf) - used - sep_bytes - 1;
+                while (cell_bytes > 0 && (((unsigned char)cell[cell_bytes]) & 0xC0) == 0x80) cell_bytes--;
+                clen = utf8_cols_n(cell, cell_bytes);
             }
+            memcpy(line_buf + used, sep_str, sep_bytes);
+            used += sep_bytes;
+            memcpy(line_buf + used, cell, cell_bytes);
+            used += cell_bytes;
+            line_buf[used] = '\0';
+            vis_len += sep_cols + clen;
             idx++;
-            if (used >= inner_width - 1) break;
-        }
-        int vis_len = 0;
-        /* Count UTF-8 codepoints for alignment (for box separator '│') */
-        for (const char *p = line_buf; *p; ++p) {
-            if (((unsigned char)*p & 0xC0) != 0x80) vis_len++;
+            if (vis_len >= inner_width - 1) break;
         }
         int pad = inner_width - vis_len;
         if (pad < 0) pad = 0;

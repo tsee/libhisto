@@ -422,8 +422,28 @@ void test_plot_file_write_failure_is_reported(void) {
     histo_destroy(h);
 }
 
+void test_plot_stats_box_long_annotation_is_truncated_safely(void) {
+    histo_t *h = histo_create_uniform(3, 0.0, 3.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill(h, 1.0);
+    char longval[1500];
+    memset(longval, 'x', sizeof(longval) - 1);
+    longval[sizeof(longval) - 1] = '\0';
+    const histo_annotation_t anns[3] = {{"big", longval}, {"k2", "v2"}, {"k3", "v3"}};
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.stats_mode = HISTO_STATS_REPLACE;
+    opts.annotations = anns;
+    opts.num_annotations = 3;
+    char *out = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    TEST_ASSERT_NOT_NULL(strstr(out, "k2: v2"));
+    histo_free_buffer(out);
+    histo_destroy(h);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_plot_stats_box_long_annotation_is_truncated_safely);
     RUN_TEST(test_plot_file_write_failure_is_reported);
     RUN_TEST(test_plot_2d_log_scale_changes_density);
     RUN_TEST(test_plot_sparkline_lowest_level_is_visible);
