@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,7 +108,9 @@ static bool validate_plot_options(const histo_plot_options_t *opts, histo_plot_o
     if (opts->struct_size == 0) {
         *resolved = *opts;
         resolved->struct_size = (uint32_t)sizeof(histo_plot_options_t);
-    } else if (opts->struct_size < sizeof(uint32_t) || opts->struct_size > sizeof(histo_plot_options_t)) {
+    } else if (opts->struct_size != (uint32_t)offsetof(histo_plot_options_t, format) &&
+               opts->struct_size != (uint32_t)sizeof(histo_plot_options_t)) {
+        /* Only accept known ABI milestone sizes (v1 core fields, or current full struct). */
         return false;
     } else {
         memcpy(resolved, opts, opts->struct_size);

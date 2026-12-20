@@ -262,6 +262,8 @@ void test_plot_buffer_sink_and_abi_extensibility(void) {
     /* Too-small or too-large struct_size rejected */
     opts.struct_size = 1;
     TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
+    opts.struct_size = 6; /* mid-field size is not an ABI milestone */
+    TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
     opts.struct_size = (uint32_t)(sizeof(histo_plot_options_t) + 8);
     TEST_ASSERT_EQUAL_INT(HISTO_ERR_INVALID_ARG, histo_plot_1d_buffer(h, &opts, &buf, &len));
 
