@@ -586,6 +586,18 @@ static void render_help_viewport(tui_frame_t *f, const tui_state_t *st, int widt
     }
 }
 
+static void top_replace_frozen_1d(tui_state_t *st, histo_t *next) {
+    if (!st->paused || !next) return;
+    if (st->frozen_snapshot) histo_destroy(st->frozen_snapshot);
+    st->frozen_snapshot = next;
+}
+
+static void top_replace_frozen_2d(tui_state_t *st, histo2d_t *next) {
+    if (!st->paused || !next) return;
+    if (st->frozen_snapshot_2d) histo2d_destroy(st->frozen_snapshot_2d);
+    st->frozen_snapshot_2d = next;
+}
+
 static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) {
     while (*cmd && isspace((unsigned char)*cmd)) cmd++;
     if (*cmd == '\0') return;
@@ -630,7 +642,9 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
         if (arg) {
             int c = atoi(arg + 1);
             if (c >= 1 && c <= 16) {
-                tui_engine_set_column(eng, c, 0, 0, st->paused ? &st->frozen_snapshot : NULL, NULL);
+                histo_t *tmp = NULL;
+                tui_engine_set_column(eng, c, 0, 0, st->paused ? &tmp : NULL, NULL);
+                top_replace_frozen_1d(st, tmp);
                 snprintf(st->status_msg, sizeof(st->status_msg), "Switched to Column %d", c);
                 st->status_msg_time = cli_get_time_sec();
             }
@@ -638,14 +652,18 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
     } else if (strncasecmp(cmd, "xcol ", 5) == 0) {
         int c = atoi(cmd + 5);
         if (c >= 1 && c <= 16) {
-            tui_engine_set_column(eng, 0, c, 0, NULL, st->paused ? &st->frozen_snapshot_2d : NULL);
+            histo2d_t *tmp2 = NULL;
+            tui_engine_set_column(eng, 0, c, 0, NULL, st->paused ? &tmp2 : NULL);
+            top_replace_frozen_2d(st, tmp2);
             snprintf(st->status_msg, sizeof(st->status_msg), "Switched X-Column to %d", c);
             st->status_msg_time = cli_get_time_sec();
         }
     } else if (strncasecmp(cmd, "ycol ", 5) == 0) {
         int c = atoi(cmd + 5);
         if (c >= 1 && c <= 16) {
-            tui_engine_set_column(eng, 0, 0, c, NULL, st->paused ? &st->frozen_snapshot_2d : NULL);
+            histo2d_t *tmp2 = NULL;
+            tui_engine_set_column(eng, 0, 0, c, NULL, st->paused ? &tmp2 : NULL);
+            top_replace_frozen_2d(st, tmp2);
             snprintf(st->status_msg, sizeof(st->status_msg), "Switched Y-Column to %d", c);
             st->status_msg_time = cli_get_time_sec();
         }
@@ -653,7 +671,11 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
         const char *arg = strchr(cmd, ' ');
         if (arg) {
             size_t win = (size_t)atol(arg + 1);
-            tui_engine_set_window(eng, win, st->paused ? &st->frozen_snapshot : NULL, st->paused ? &st->frozen_snapshot_2d : NULL);
+            histo_t *tmp = NULL;
+            histo2d_t *tmp2 = NULL;
+            tui_engine_set_window(eng, win, st->paused ? &tmp : NULL, st->paused ? &tmp2 : NULL);
+            top_replace_frozen_1d(st, tmp);
+            top_replace_frozen_2d(st, tmp2);
             snprintf(st->status_msg, sizeof(st->status_msg), win ? "Window: Last %zu samples" : "Window: ALL samples", win);
             st->status_msg_time = cli_get_time_sec();
         }
@@ -715,9 +737,13 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
         double factor = atof(cmd + (*cmd == 'z' ? 2 : 5));
         if (factor > 0.0) {
             if (eng->is_2d) {
-                tui_engine_zoom_2d(eng, 1.0 / factor, st->paused ? &st->frozen_snapshot_2d : NULL);
+                histo2d_t *tmp2 = NULL;
+                tui_engine_zoom_2d(eng, 1.0 / factor, st->paused ? &tmp2 : NULL);
+                top_replace_frozen_2d(st, tmp2);
             } else {
-                tui_engine_zoom_1d(eng, 1.0 / factor, st->paused ? &st->frozen_snapshot : NULL);
+                histo_t *tmp = NULL;
+                tui_engine_zoom_1d(eng, 1.0 / factor, st->paused ? &tmp : NULL);
+                top_replace_frozen_1d(st, tmp);
             }
             snprintf(st->status_msg, sizeof(st->status_msg), "Zoomed %.2fx", factor);
             st->status_msg_time = cli_get_time_sec();
@@ -727,9 +753,13 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
         int n_parsed = sscanf(cmd + 4, "%lf %lf", &frac_x, &frac_y);
         if (n_parsed >= 1) {
             if (eng->is_2d) {
-                tui_engine_pan_2d(eng, frac_x, (n_parsed >= 2 ? frac_y : 0.0), st->paused ? &st->frozen_snapshot_2d : NULL);
+                histo2d_t *tmp2 = NULL;
+                tui_engine_pan_2d(eng, frac_x, (n_parsed >= 2 ? frac_y : 0.0), st->paused ? &tmp2 : NULL);
+                top_replace_frozen_2d(st, tmp2);
             } else {
-                tui_engine_pan_1d(eng, frac_x, st->paused ? &st->frozen_snapshot : NULL);
+                histo_t *tmp = NULL;
+                tui_engine_pan_1d(eng, frac_x, st->paused ? &tmp : NULL);
+                top_replace_frozen_1d(st, tmp);
             }
             snprintf(st->status_msg, sizeof(st->status_msg), "Panned %.0f%%", frac_x * 100.0);
             st->status_msg_time = cli_get_time_sec();
@@ -1273,22 +1303,32 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                     } else { /* Tab */
                         cur_c = (cur_c < (int)eng->reservoir.num_cols && cur_c < 16) ? cur_c + 1 : 1;
                     }
-                    tui_engine_set_column(eng, cur_c, 0, 0, st->paused ? &st->frozen_snapshot : NULL, NULL);
+                    histo_t *tmp = NULL;
+                    tui_engine_set_column(eng, cur_c, 0, 0, st->paused ? &tmp : NULL, NULL);
+                    top_replace_frozen_1d(st, tmp);
                     snprintf(st->status_msg, sizeof(st->status_msg), "Switched to Column %d", cur_c);
                     st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_MOUSE_SCROLL_UP) {
                     if (eng->is_2d) {
-                        tui_engine_zoom_2d(eng, 0.80, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        histo2d_t *tmp2 = NULL;
+                        tui_engine_zoom_2d(eng, 0.80, st->paused ? &tmp2 : NULL);
+                        top_replace_frozen_2d(st, tmp2);
                     } else {
-                        tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
+                        histo_t *tmp = NULL;
+                        tui_engine_zoom_1d(eng, 0.80, st->paused ? &tmp : NULL);
+                        top_replace_frozen_1d(st, tmp);
                     }
                     snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
                     st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_MOUSE_SCROLL_DOWN) {
                     if (eng->is_2d) {
-                        tui_engine_zoom_2d(eng, 1.25, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        histo2d_t *tmp2 = NULL;
+                        tui_engine_zoom_2d(eng, 1.25, st->paused ? &tmp2 : NULL);
+                        top_replace_frozen_2d(st, tmp2);
                     } else {
-                        tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
+                        histo_t *tmp = NULL;
+                        tui_engine_zoom_1d(eng, 1.25, st->paused ? &tmp : NULL);
+                        top_replace_frozen_1d(st, tmp);
                     }
                     snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
                     st->status_msg_time = cli_get_time_sec();
@@ -1314,17 +1354,25 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                     }
                 } else if (ev.type == TUI_KEY_LEFT) {
                     if (eng->is_2d) {
-                        tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        histo2d_t *tmp2 = NULL;
+                        tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &tmp2 : NULL);
+                        top_replace_frozen_2d(st, tmp2);
                     } else {
-                        tui_engine_pan_1d(eng, -0.10, st->paused ? &st->frozen_snapshot : NULL);
+                        histo_t *tmp = NULL;
+                        tui_engine_pan_1d(eng, -0.10, st->paused ? &tmp : NULL);
+                        top_replace_frozen_1d(st, tmp);
                     }
                     snprintf(st->status_msg, sizeof(st->status_msg), "Pan Left [-10%%]");
                     st->status_msg_time = cli_get_time_sec();
                 } else if (ev.type == TUI_KEY_RIGHT) {
                     if (eng->is_2d) {
-                        tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
+                        histo2d_t *tmp2 = NULL;
+                        tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &tmp2 : NULL);
+                        top_replace_frozen_2d(st, tmp2);
                     } else {
-                        tui_engine_pan_1d(eng, 0.10, st->paused ? &st->frozen_snapshot : NULL);
+                        histo_t *tmp = NULL;
+                        tui_engine_pan_1d(eng, 0.10, st->paused ? &tmp : NULL);
+                        top_replace_frozen_1d(st, tmp);
                     }
                     snprintf(st->status_msg, sizeof(st->status_msg), "Pan Right [+10%%]");
                     st->status_msg_time = cli_get_time_sec();
@@ -1396,7 +1444,9 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case '1': case '2': case '3': case '4': case '5':
                         case '6': case '7': case '8': case '9': {
                             int c = ev.ch - '0';
-                            tui_engine_set_column(eng, c, 0, 0, st->paused ? &st->frozen_snapshot : NULL, NULL);
+                            histo_t *tmp = NULL;
+                            tui_engine_set_column(eng, c, 0, 0, st->paused ? &tmp : NULL, NULL);
+                            top_replace_frozen_1d(st, tmp);
                             snprintf(st->status_msg, sizeof(st->status_msg), "Switched to Column %d", c);
                             st->status_msg_time = cli_get_time_sec();
                             break;
@@ -1412,7 +1462,11 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case 'w': {
                             size_t cur = eng->window_size;
                             size_t next_win = (cur == 0) ? 1000 : (cur == 1000) ? 5000 : (cur == 5000) ? 10000 : (cur == 10000) ? 50000 : 0;
-                            tui_engine_set_window(eng, next_win, st->paused ? &st->frozen_snapshot : NULL, st->paused ? &st->frozen_snapshot_2d : NULL);
+                            histo_t *tmp = NULL;
+                            histo2d_t *tmp2 = NULL;
+                            tui_engine_set_window(eng, next_win, st->paused ? &tmp : NULL, st->paused ? &tmp2 : NULL);
+                            top_replace_frozen_1d(st, tmp);
+                            top_replace_frozen_2d(st, tmp2);
                             snprintf(st->status_msg, sizeof(st->status_msg), next_win ? "Window: Last %zu samples" : "Window: ALL samples", next_win);
                             st->status_msg_time = cli_get_time_sec();
                             break;
@@ -1431,9 +1485,13 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case '=':
                         case 'z':
                             if (eng->is_2d) {
-                                tui_engine_zoom_2d(eng, 0.80, st->paused ? &st->frozen_snapshot_2d : NULL);
+                                histo2d_t *tmp2 = NULL;
+                                tui_engine_zoom_2d(eng, 0.80, st->paused ? &tmp2 : NULL);
+                                top_replace_frozen_2d(st, tmp2);
                             } else {
-                                tui_engine_zoom_1d(eng, 0.80, st->paused ? &st->frozen_snapshot : NULL);
+                                histo_t *tmp = NULL;
+                                tui_engine_zoom_1d(eng, 0.80, st->paused ? &tmp : NULL);
+                                top_replace_frozen_1d(st, tmp);
                             }
                             snprintf(st->status_msg, sizeof(st->status_msg), "Zoom In [1.25x]");
                             st->status_msg_time = cli_get_time_sec();
@@ -1442,9 +1500,13 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case '_':
                         case 'Z':
                             if (eng->is_2d) {
-                                tui_engine_zoom_2d(eng, 1.25, st->paused ? &st->frozen_snapshot_2d : NULL);
+                                histo2d_t *tmp2 = NULL;
+                                tui_engine_zoom_2d(eng, 1.25, st->paused ? &tmp2 : NULL);
+                                top_replace_frozen_2d(st, tmp2);
                             } else {
-                                tui_engine_zoom_1d(eng, 1.25, st->paused ? &st->frozen_snapshot : NULL);
+                                histo_t *tmp = NULL;
+                                tui_engine_zoom_1d(eng, 1.25, st->paused ? &tmp : NULL);
+                                top_replace_frozen_1d(st, tmp);
                             }
                             snprintf(st->status_msg, sizeof(st->status_msg), "Zoom Out [0.8x]");
                             st->status_msg_time = cli_get_time_sec();
@@ -1453,9 +1515,13 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case '<':
                         case 'h':
                             if (eng->is_2d) {
-                                tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
+                                histo2d_t *tmp2 = NULL;
+                                tui_engine_pan_2d(eng, -0.10, 0.0, st->paused ? &tmp2 : NULL);
+                                top_replace_frozen_2d(st, tmp2);
                             } else {
-                                tui_engine_pan_1d(eng, -0.10, st->paused ? &st->frozen_snapshot : NULL);
+                                histo_t *tmp = NULL;
+                                tui_engine_pan_1d(eng, -0.10, st->paused ? &tmp : NULL);
+                                top_replace_frozen_1d(st, tmp);
                             }
                             snprintf(st->status_msg, sizeof(st->status_msg), "Pan Left [-10%%]");
                             st->status_msg_time = cli_get_time_sec();
@@ -1463,9 +1529,13 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                         case ']':
                         case '>':
                             if (eng->is_2d) {
-                                tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &st->frozen_snapshot_2d : NULL);
+                                histo2d_t *tmp2 = NULL;
+                                tui_engine_pan_2d(eng, 0.10, 0.0, st->paused ? &tmp2 : NULL);
+                                top_replace_frozen_2d(st, tmp2);
                             } else {
-                                tui_engine_pan_1d(eng, 0.10, st->paused ? &st->frozen_snapshot : NULL);
+                                histo_t *tmp = NULL;
+                                tui_engine_pan_1d(eng, 0.10, st->paused ? &tmp : NULL);
+                                top_replace_frozen_1d(st, tmp);
                             }
                             snprintf(st->status_msg, sizeof(st->status_msg), "Pan Right [+10%%]");
                             st->status_msg_time = cli_get_time_sec();
@@ -1503,6 +1573,7 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                                 }
                                 if (st->paused && st->frozen_snapshot) {
                                     histo_destroy(st->frozen_snapshot);
+                                    st->frozen_snapshot = NULL;
                                     if (st->scale_mode == SCALE_LOG_X || st->scale_mode == SCALE_LOG_LOG) {
                                         tui_engine_rebuild_1d_log(eng, 50, &st->frozen_snapshot);
                                     } else {
@@ -1577,16 +1648,19 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
 
         if (st->auto_bins && !eng->is_2d) {
             uint32_t target_nb = (viewport_rows > 3) ? (uint32_t)viewport_rows : 10;
-            histo_t *active = st->paused ? st->frozen_snapshot : eng->live_1d;
+            histo_t *active = st->paused ? st->frozen_snapshot : tui_engine_get_snapshot_1d(eng);
             if (active && histo_nbins(active) != target_nb) {
-                tui_engine_rebuild_1d(eng, target_nb, 0, 0, st->paused ? &st->frozen_snapshot : NULL);
+                histo_t *tmp = NULL;
+                tui_engine_rebuild_1d(eng, target_nb, 0, 0, st->paused ? &tmp : NULL);
+                top_replace_frozen_1d(st, tmp);
             }
+            if (!st->paused && active) histo_destroy(active);
         }
 
         histo_t *snap = NULL;
         histo2d_t *snap_2d = NULL;
         if (eng->is_2d) {
-            snap_2d = tui_engine_get_snapshot_2d(eng);
+            snap_2d = st->paused ? st->frozen_snapshot_2d : tui_engine_get_snapshot_2d(eng);
         } else {
             snap = st->paused ? st->frozen_snapshot : tui_engine_get_snapshot_1d(eng);
         }
