@@ -961,22 +961,31 @@ int histo_cli_top(int argc, char **argv, FILE *out, FILE *err) {
     return 0;
 }
 
+static size_t top_append_fmt(char *dst, size_t cap, size_t used, const char *fmt, const char *a, const char *b) {
+    if (used + 1 >= cap) return used;
+    int n = snprintf(dst + used, cap - used, fmt, a, b);
+    if (n < 0) return used;
+    if ((size_t)n >= cap - used) return cap - 1;
+    return used + (size_t)n;
+}
+
 static void format_top_annotations(char *dst, size_t cap, const histo_top_options_t *opts, bool need_sep) {
     if (!dst || cap == 0 || !opts || !opts->annotations || opts->num_annotations == 0) return;
     size_t used = strlen(dst);
+    if (used >= cap) used = cap - 1;
     for (size_t i = 0; i < opts->num_annotations && used + 4 < cap; ++i) {
         const char *k = opts->annotations[i].key;
         const char *v = opts->annotations[i].value;
         if ((!k || !*k) && (!v || !*v)) continue;
         if (need_sep) {
-            used += (size_t)snprintf(dst + used, cap - used, " │ ");
+            used = top_append_fmt(dst, cap, used, " │ %s%s", "", "");
         }
         if (k && *k && v && *v) {
-            used += (size_t)snprintf(dst + used, cap - used, "%s: %s", k, v);
+            used = top_append_fmt(dst, cap, used, "%s: %s", k, v);
         } else if (k && *k) {
-            used += (size_t)snprintf(dst + used, cap - used, "%s", k);
+            used = top_append_fmt(dst, cap, used, "%s%s", k, "");
         } else {
-            used += (size_t)snprintf(dst + used, cap - used, "%s", v);
+            used = top_append_fmt(dst, cap, used, "%s%s", v, "");
         }
         need_sep = true;
     }
