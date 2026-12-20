@@ -839,8 +839,15 @@ class Histogram:
         """
         import sys
         import shutil
+        import warnings
 
-        _ = (height, fit, kde, cdf)
+        _ = height
+        if fit or kde or cdf:
+            warnings.warn(
+                "fit/kde/cdf overlay flags are not yet implemented in direct C Histogram.plot() and are ignored",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if color is True or color == "always":
             use_color = True
         elif color is False or color == "never":
