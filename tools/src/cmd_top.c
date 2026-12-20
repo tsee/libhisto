@@ -1016,15 +1016,15 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
     char badge[96] = "";
     if (st->paused) {
         if (eng->has_weights) {
-            snprintf(badge, sizeof(badge), "[PAUSED | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
+            snprintf(badge, sizeof(badge), "[PAUSED | N=%llu | W=%.2f]", (unsigned long long)n_entries, tot_w);
         } else {
-            snprintf(badge, sizeof(badge), "[PAUSED | N=%lu]", (unsigned long)n_entries);
+            snprintf(badge, sizeof(badge), "[PAUSED | N=%llu]", (unsigned long long)n_entries);
         }
     } else if (tui_engine_is_finished(eng)) {
         if (eng->has_weights) {
-            snprintf(badge, sizeof(badge), "[EOF | N=%lu | W=%.2f]", (unsigned long)n_entries, tot_w);
+            snprintf(badge, sizeof(badge), "[EOF | N=%llu | W=%.2f]", (unsigned long long)n_entries, tot_w);
         } else {
-            snprintf(badge, sizeof(badge), "[EOF | N=%lu]", (unsigned long)n_entries);
+            snprintf(badge, sizeof(badge), "[EOF | N=%llu]", (unsigned long long)n_entries);
         }
     } else {
         double rate = eng->current_rate_ops;
@@ -1034,9 +1034,9 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
         else snprintf(rate_str, sizeof(rate_str), "%.0f/s", rate);
 
         if (eng->has_weights) {
-            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu | W=%.2f]", rate_str, (unsigned long)n_entries, tot_w);
+            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%llu | W=%.2f]", rate_str, (unsigned long long)n_entries, tot_w);
         } else {
-            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%lu]", rate_str, (unsigned long)n_entries);
+            snprintf(badge, sizeof(badge), "[LIVE: %s | N=%llu]", rate_str, (unsigned long long)n_entries);
         }
     }
 
@@ -1059,8 +1059,8 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
                 histo2d_axis_t ax, ay;
                 histo2d_axis_x(snap_2d, &ax);
                 histo2d_axis_y(snap_2d, &ay);
-                snprintf(stats_buf, sizeof(stats_buf), "[2D] X:[%.1f,%.1f] Y:[%.1f,%.1f] │ N=%lu │ %s │ Pal:%s",
-                         ax.min, ax.max, ay.min, ay.max, (unsigned long)n_entries,
+                snprintf(stats_buf, sizeof(stats_buf), "[2D] X:[%.1f,%.1f] Y:[%.1f,%.1f] │ N=%llu │ %s │ Pal:%s",
+                         ax.min, ax.max, ay.min, ay.max, (unsigned long long)n_entries,
                          st->log_z ? "LOG-Z" : "LIN", histo_palette_name(st->palette));
             } else {
                 snprintf(stats_buf, sizeof(stats_buf), "Waiting for 2D stream...");
@@ -1075,8 +1075,8 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
                 histo_std_dev(snap, &sdev);
                 histo_median(snap, &med);
                 histo_quantile(snap, 0.95, &p95);
-                snprintf(stats_buf, sizeof(stats_buf), "[Col %d] Mean: %.2f ± %.2f │ Med: %.2f │ P95: %.2f │ N=%lu │ Pal:%s",
-                         eng->val_col, mean, sdev, med, p95, (unsigned long)n_entries, histo_palette_name(st->palette));
+                snprintf(stats_buf, sizeof(stats_buf), "[Col %d] Mean: %.2f ± %.2f │ Med: %.2f │ P95: %.2f │ N=%llu │ Pal:%s",
+                         eng->val_col, mean, sdev, med, p95, (unsigned long long)n_entries, histo_palette_name(st->palette));
             } else {
                 snprintf(stats_buf, sizeof(stats_buf), "Waiting for stream...");
             }
@@ -1090,8 +1090,8 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
         char stats_buf[512];
         stats_buf[0] = '\0';
         if (smode == HISTO_STATS_NONE) {
-            snprintf(stats_buf, sizeof(stats_buf), "Entries: %lu │ Weight: %.2f",
-                     (unsigned long)n_entries, tot_w);
+            snprintf(stats_buf, sizeof(stats_buf), "Entries: %llu │ Weight: %.2f",
+                     (unsigned long long)n_entries, tot_w);
         } else if (smode == HISTO_STATS_REPLACE && top_opts && top_opts->num_annotations > 0) {
             format_top_annotations(stats_buf, sizeof(stats_buf), top_opts, false);
         } else if (eng->is_2d) {
@@ -1100,10 +1100,10 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
                 histo2d_axis_x(snap_2d, &ax);
                 histo2d_axis_y(snap_2d, &ay);
                 snprintf(stats_buf, sizeof(stats_buf),
-                         "X: [%.2f, %.2f] %ux │ Y: [%.2f, %.2f] %uy │ Entries: %lu │ Weight: %.2f",
+                         "X: [%.2f, %.2f] %ux │ Y: [%.2f, %.2f] %uy │ Entries: %llu │ Weight: %.2f",
                          ax.min, ax.max, histo2d_nbins_x(snap_2d),
                          ay.min, ay.max, histo2d_nbins_y(snap_2d),
-                         (unsigned long)n_entries, tot_w);
+                         (unsigned long long)n_entries, tot_w);
             } else {
                 snprintf(stats_buf, sizeof(stats_buf), "Waiting for streaming 'x y' samples...");
             }
