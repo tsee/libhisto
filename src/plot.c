@@ -32,6 +32,10 @@ static void sb_init(histo_strbuf_t *sb) {
 
 static bool sb_reserve(histo_strbuf_t *sb, size_t extra) {
     if (sb->oom) return false;
+    if (extra > ((size_t)-1) - sb->len - 1) {
+        sb->oom = true;
+        return false;
+    }
     if (sb->len + extra + 1 <= sb->cap) return true;
     size_t new_cap = sb->cap ? sb->cap : 1024;
     while (new_cap < sb->len + extra + 1) {
