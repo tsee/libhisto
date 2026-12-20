@@ -1714,7 +1714,36 @@ struct histo_top {
     tui_engine_t        eng;
     tui_state_t         st;
     histo_top_options_t opts;
+    char               *owned_title;
+    histo_annotation_t *owned_anns;
+    size_t              owned_num_anns;
 };
+
+static char *top_strdup(const char *s) {
+    if (!s) return NULL;
+    size_t len = strlen(s);
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) return NULL;
+    memcpy(copy, s, len + 1);
+    return copy;
+}
+
+static void top_free_owned_opts(histo_top_t *top) {
+    free(top->owned_title);
+    top->owned_title = NULL;
+    if (top->owned_anns) {
+        for (size_t i = 0; i < top->owned_num_anns; ++i) {
+            free((char *)top->owned_anns[i].key);
+            free((char *)top->owned_anns[i].value);
+        }
+        free(top->owned_anns);
+        top->owned_anns = NULL;
+    }
+    top->owned_num_anns = 0;
+    top->opts.title = NULL;
+    top->opts.annotations = NULL;
+    top->opts.num_annotations = 0;
+}
 
 static bool validate_top_options(const histo_top_options_t *opts, histo_top_options_t *resolved) {
     *resolved = histo_top_default_options();
@@ -1763,10 +1792,54 @@ histo_top_t* histo_top_create(const histo_top_options_t *opts) {
     histo_top_t *top = (histo_top_t *)calloc(1, sizeof(histo_top_t));
     if (!top) return NULL;
     top->opts = resolved;
+    top->opts.title = NULL;
+    top->opts.annotations = NULL;
+    top->opts.num_annotations = 0;
+
+    if (resolved.title) {
+        top->owned_title = top_strdup(resolved.title);
+        if (!top->owned_title) {
+            free(top);
+            return NULL;
+        }
+        top->opts.title = top->owned_title;
+    }
+    if (resolved.num_annotations > 0) {
+        top->owned_anns = (histo_annotation_t *)calloc(resolved.num_annotations, sizeof(histo_annotation_t));
+        if (!top->owned_anns) {
+            top_free_owned_opts(top);
+            free(top);
+            return NULL;
+        }
+        top->owned_num_anns = resolved.num_annotations;
+        for (size_t i = 0; i < resolved.num_annotations; ++i) {
+            if (resolved.annotations[i].key) {
+                char *k = top_strdup(resolved.annotations[i].key);
+                if (!k) {
+                    top_free_owned_opts(top);
+                    free(top);
+                    return NULL;
+                }
+                top->owned_anns[i].key = k;
+            }
+            if (resolved.annotations[i].value) {
+                char *v = top_strdup(resolved.annotations[i].value);
+                if (!v) {
+                    top_free_owned_opts(top);
+                    free(top);
+                    return NULL;
+                }
+                top->owned_anns[i].value = v;
+            }
+        }
+        top->opts.annotations = top->owned_anns;
+        top->opts.num_annotations = top->owned_num_anns;
+    }
 
     uint32_t flags = HISTO_FLAG_TRACK_SUMW2 | HISTO_FLAG_EXACT_MOMENTS;
     if (!tui_engine_init_push(&top->eng, resolved.is_2d, resolved.nbins,
                               resolved.min_val, resolved.max_val, flags, true)) {
+        top_free_owned_opts(top);
         free(top);
         return NULL;
     }
@@ -1795,6 +1868,7 @@ void histo_top_destroy(histo_top_t *top) {
     if (top->st.frozen_snapshot) histo_destroy(top->st.frozen_snapshot);
     if (top->st.frozen_snapshot_2d) histo2d_destroy(top->st.frozen_snapshot_2d);
     tui_engine_free(&top->eng);
+    top_free_owned_opts(top);
     free(top);
 }
 
