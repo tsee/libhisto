@@ -355,11 +355,10 @@ export class Histogram2D {
   serializeJson(): string;
   plot(options?: {
     width?: number;
-    style?: 'blocks' | 'unicode' | 'ascii' | 'shaded' | 'sparkline';
+    style?: 'blocks' | 'unicode' | 'ascii' | 'shaded';
     palette?: string;
     useColor?: boolean;
     logScale?: boolean;
-    showErrors?: boolean;
     title?: string;
     statsMode?: 'default' | 'none' | 'augment' | 'replace';
     annotations?: Array<[string, string] | { key: string; value: string }>;
