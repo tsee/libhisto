@@ -1336,7 +1336,7 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                     int start_row = st->compact_header ? 3 : 5;
                     int clicked_row = ev.mouse_y - start_row;
                     if (!eng->is_2d && clicked_row >= 0) {
-                        histo_t *cur_h = st->paused ? st->frozen_snapshot : eng->live_1d;
+                        histo_t *cur_h = st->paused ? st->frozen_snapshot : tui_engine_get_snapshot_1d(eng);
                         if (cur_h) {
                             uint32_t nb = histo_nbins(cur_h);
                             if (clicked_row < (int)nb) {
@@ -1350,6 +1350,7 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                                          clicked_row, edge_low, edge_high, cnt, pct, bin_err);
                                 st->status_msg_time = cli_get_time_sec();
                             }
+                            if (!st->paused) histo_destroy(cur_h);
                         }
                     }
                 } else if (ev.type == TUI_KEY_LEFT) {
@@ -1624,10 +1625,20 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                             st->status_msg_time = cli_get_time_sec();
                             break;
                         case 'r':
-                            if (!eng->is_2d) tui_engine_rebuild_1d(eng, ((eng->live_1d ? histo_nbins(eng->live_1d) : 50) > 10) ? (eng->live_1d ? histo_nbins(eng->live_1d) : 50) / 2 : 5, 0, 0, NULL);
+                            if (!eng->is_2d) {
+                                histo_mutex_lock(&eng->mutex);
+                                uint32_t cur_nb = eng->live_1d ? histo_nbins(eng->live_1d) : 50;
+                                histo_mutex_unlock(&eng->mutex);
+                                tui_engine_rebuild_1d(eng, (cur_nb > 10) ? cur_nb / 2 : 5, 0, 0, NULL);
+                            }
                             break;
                         case 'R':
-                            if (!eng->is_2d) tui_engine_rebuild_1d(eng, (eng->live_1d ? histo_nbins(eng->live_1d) : 50) * 2, 0, 0, NULL);
+                            if (!eng->is_2d) {
+                                histo_mutex_lock(&eng->mutex);
+                                uint32_t cur_nb = eng->live_1d ? histo_nbins(eng->live_1d) : 50;
+                                histo_mutex_unlock(&eng->mutex);
+                                tui_engine_rebuild_1d(eng, cur_nb * 2, 0, 0, NULL);
+                            }
                             break;
                         default:
                             break;

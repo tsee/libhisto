@@ -1467,7 +1467,6 @@ bool tui_engine_set_column(tui_engine_t *eng, int val_col, int x_col, int y_col,
     if (val_col > 0) eng->val_col = val_col;
     if (x_col > 0) eng->x_col = x_col;
     if (y_col > 0) eng->y_col = y_col;
-    histo_mutex_unlock(&eng->mutex);
 
     if (eng->is_2d) {
         uint32_t nx = 50, ny = 50;
@@ -1481,11 +1480,13 @@ bool tui_engine_set_column(tui_engine_t *eng, int val_col, int x_col, int y_col,
             xmin = ax.min; xmax = ax.max;
             ymin = ay.min; ymax = ay.max;
         }
+        histo_mutex_unlock(&eng->mutex);
         return tui_engine_rebuild_2d(eng, nx, xmin, xmax, ny, ymin, ymax, out_2d);
     } else {
         uint32_t nbins = eng->live_1d ? histo_nbins(eng->live_1d) : 50;
         double rmin = 0, rmax = 0;
         if (eng->live_1d) histo_range(eng->live_1d, &rmin, &rmax);
+        histo_mutex_unlock(&eng->mutex);
         return tui_engine_rebuild_1d(eng, nbins, rmin, rmax, out_1d);
     }
 }
@@ -1494,7 +1495,6 @@ bool tui_engine_set_window(tui_engine_t *eng, size_t window_size, histo_t **out_
     if (!eng) return false;
     histo_mutex_lock(&eng->mutex);
     eng->window_size = window_size;
-    histo_mutex_unlock(&eng->mutex);
 
     if (eng->is_2d) {
         uint32_t nx = 50, ny = 50;
@@ -1508,11 +1508,13 @@ bool tui_engine_set_window(tui_engine_t *eng, size_t window_size, histo_t **out_
             xmin = ax.min; xmax = ax.max;
             ymin = ay.min; ymax = ay.max;
         }
+        histo_mutex_unlock(&eng->mutex);
         return tui_engine_rebuild_2d(eng, nx, xmin, xmax, ny, ymin, ymax, out_2d);
     } else {
         uint32_t nbins = eng->live_1d ? histo_nbins(eng->live_1d) : 50;
         double rmin = 0, rmax = 0;
         if (eng->live_1d) histo_range(eng->live_1d, &rmin, &rmax);
+        histo_mutex_unlock(&eng->mutex);
         return tui_engine_rebuild_1d(eng, nbins, rmin, rmax, out_1d);
     }
 }
