@@ -49,7 +49,7 @@ sub plot {
     my $palette = $opts{palette} // 'viridis';
     my $show = !defined $opts{show} || $opts{show};
     my $use_color;
-    if (exists $opts{color}) {
+    if (defined $opts{color}) {
         if ($opts{color} eq 'always') {
             $use_color = 1;
         } elsif ($opts{color} eq 'never') {
