@@ -375,6 +375,8 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
 
         char b_tmp[64];
         int blen = snprintf(b_tmp, sizeof(b_tmp), "[%6.2f, %6.2f)", lower, upper);
+        if (blen < 0) blen = 0;
+        if (blen >= (int)sizeof(b_tmp)) blen = (int)sizeof(b_tmp) - 1;
         if (blen > max_bounds_len) max_bounds_len = blen;
 
         char c_tmp[64];
