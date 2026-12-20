@@ -60,6 +60,12 @@ static bool term_is_raw = false;
 static volatile sig_atomic_t g_resized = 0;
 static int g_tty_fd = -1;
 static bool g_tty_is_dev_tty = false;
+static bool g_sigs_saved = false;
+static struct sigaction g_orig_sigint;
+static struct sigaction g_orig_sigterm;
+#ifdef SIGWINCH
+static struct sigaction g_orig_sigwinch;
+#endif
 
 static void sigwinch_handler(int sig) {
     (void)sig;
@@ -68,7 +74,15 @@ static void sigwinch_handler(int sig) {
 
 static void sigint_handler(int sig) {
     (void)sig;
-    tui_term_restore();
+    if (term_is_raw) {
+        if (g_tty_fd >= 0) {
+            tcsetattr(g_tty_fd, TCSAFLUSH, &orig_termios);
+        }
+        static const char restore_seq[] = "\033[?1006l\033[?1000l\033[?25h\033[?1049l";
+        ssize_t ignored = write(STDOUT_FILENO, restore_seq, sizeof(restore_seq) - 1);
+        (void)ignored;
+        term_is_raw = false;
+    }
     _exit(0);
 }
 
@@ -96,14 +110,15 @@ bool tui_term_init(void) {
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = sigwinch_handler;
 #ifdef SIGWINCH
-    sigaction(SIGWINCH, &sa, NULL);
+    sigaction(SIGWINCH, &sa, g_sigs_saved ? NULL : &g_orig_sigwinch);
 #endif
 
     struct sigaction sa_int;
     memset(&sa_int, 0, sizeof(sa_int));
     sa_int.sa_handler = sigint_handler;
-    sigaction(SIGINT, &sa_int, NULL);
-    sigaction(SIGTERM, &sa_int, NULL);
+    sigaction(SIGINT, &sa_int, g_sigs_saved ? NULL : &g_orig_sigint);
+    sigaction(SIGTERM, &sa_int, g_sigs_saved ? NULL : &g_orig_sigterm);
+    g_sigs_saved = true;
     return true;
 }
 
@@ -149,6 +164,14 @@ void tui_term_raw_leave(void) {
 
 void tui_term_restore(void) {
     tui_term_raw_leave();
+    if (g_sigs_saved) {
+#ifdef SIGWINCH
+        sigaction(SIGWINCH, &g_orig_sigwinch, NULL);
+#endif
+        sigaction(SIGINT, &g_orig_sigint, NULL);
+        sigaction(SIGTERM, &g_orig_sigterm, NULL);
+        g_sigs_saved = false;
+    }
     if (g_tty_is_dev_tty && g_tty_fd >= 0) {
         close(g_tty_fd);
         g_tty_fd = -1;
