@@ -129,7 +129,8 @@ static void interpolate_nodes(const rgb_point_t *nodes, size_t count, double t, 
     }
 
     double pos = t * (double)(count - 1);
-    size_t i0 = (size_t)pos;
+    size_t i0 = (pos > 0.0) ? (size_t)pos : 0;
+    if (i0 >= count - 1) i0 = count - 2;
     size_t i1 = i0 + 1;
     if (i1 >= count) i1 = count - 1;
     double frac = pos - (double)i0;
@@ -180,7 +181,7 @@ const char *histo_palette_name(histo_palette_t pal) {
 void histo_palette_sample_rgb(histo_palette_t pal, double fraction, int *out_r, int *out_g, int *out_b) {
     if (!out_r || !out_g || !out_b) return;
 
-    if (fraction < 0.0) fraction = 0.0;
+    if (isnan(fraction) || fraction < 0.0) fraction = 0.0;
     else if (fraction > 1.0) fraction = 1.0;
 
     switch (pal) {

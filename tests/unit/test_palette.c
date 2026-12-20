@@ -122,8 +122,22 @@ void test_palette_ansi_formatting(void) {
     histo_palette_sample_ansi_fg(HISTO_PALETTE_TURBO, 0.5, buf, 5);
 }
 
+void test_palette_nan_and_inf_safe(void) {
+    double specials[3] = {NAN, INFINITY, -INFINITY};
+    for (int p = 0; p < (int)HISTO_PALETTE_COUNT; ++p) {
+        for (int s = 0; s < 3; ++s) {
+            int r = -1, g = -1, b = -1;
+            histo_palette_sample_rgb((histo_palette_t)p, specials[s], &r, &g, &b);
+            TEST_ASSERT_TRUE(r >= 0 && r <= 255);
+            TEST_ASSERT_TRUE(g >= 0 && g <= 255);
+            TEST_ASSERT_TRUE(b >= 0 && b <= 255);
+        }
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_palette_nan_and_inf_safe);
     RUN_TEST(test_palette_name_parsing);
     RUN_TEST(test_palette_name_strings);
     RUN_TEST(test_palette_rgb_sampling_bounds);
