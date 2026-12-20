@@ -117,8 +117,23 @@ void test_top_render_frames_headless(void) {
     histo_destroy(h);
 }
 
+void test_top_render_2d_extreme_axis_bounds(void) {
+    histo2d_t *h2 = histo2d_create_uniform(3, -1e20, 1e20, 3, -1e20, 1e20, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h2);
+    histo2d_fill(h2, 0.0, 0.0);
+    histo_top_options_t opts = histo_top_default_options();
+    opts.is_2d = true;
+    opts.monochrome = true;
+    char *frame = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_top_render_frame_2d(h2, &opts, 40, 12, &frame));
+    TEST_ASSERT_NOT_NULL(frame);
+    histo_free_buffer(frame);
+    histo2d_destroy(h2);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_top_render_2d_extreme_axis_bounds);
     RUN_TEST(test_top_lifecycle_and_push_1d);
     RUN_TEST(test_top_lifecycle_and_push_2d);
     RUN_TEST(test_top_render_frames_headless);

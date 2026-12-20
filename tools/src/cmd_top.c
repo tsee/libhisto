@@ -212,9 +212,11 @@ static void render_2d_heatmap_viewport(tui_frame_t *f, const tui_state_t *st, co
         if (bar_w > (int)sizeof(l_bar) - 1) bar_w = (int)sizeof(l_bar) - 1;
         memset(l_bar, ' ', bar_w);
         l_bar[bar_w] = '\0';
-        memcpy(l_bar, min_str, strlen(min_str));
+        size_t min_len = strlen(min_str);
+        if (min_len > (size_t)bar_w) min_len = (size_t)bar_w;
+        memcpy(l_bar, min_str, min_len);
         int max_st = bar_w - (int)strlen(max_str);
-        if (max_st > (int)strlen(min_str)) {
+        if (max_st > (int)min_len) {
             memcpy(l_bar + max_st, max_str, strlen(max_str));
         }
         snprintf(label_buf, sizeof(label_buf), "         %s", l_bar);
@@ -348,16 +350,17 @@ static void render_1d_bars_viewport(tui_frame_t *f, const tui_state_t *st, const
 
         char label_bar[256];
         if (bar_max > (int)sizeof(label_bar) - 1) bar_max = (int)sizeof(label_bar) - 1;
+        if (bar_max < 1) bar_max = 1;
         memset(label_bar, ' ', bar_max);
         label_bar[bar_max] = '\0';
 
         /* Place "0" at index 0 */
-        memcpy(label_bar, v_zero, strlen(v_zero));
+        memcpy(label_bar, v_zero, strlen(v_zero) <= (size_t)bar_max ? strlen(v_zero) : (size_t)bar_max);
 
         /* Place mid value centered at bar_max / 2 */
         int mid_pos = bar_max / 2;
         int mid_start = mid_pos - (int)strlen(v_mid) / 2;
-        if (mid_start > (int)strlen(v_zero)) {
+        if (mid_start > (int)strlen(v_zero) && mid_start + (int)strlen(v_mid) <= bar_max) {
             memcpy(label_bar + mid_start, v_mid, strlen(v_mid));
         }
 
