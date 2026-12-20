@@ -176,6 +176,11 @@ int histo_cli_plot(int argc, char **argv, FILE *out, FILE *err) {
             char line[2048];
             size_t count = 0, cap = 1024;
             double *samples = (double *)malloc(cap * sizeof(double));
+            if (!samples) {
+                fprintf(err, "Error: Out of memory reading '%s'\n", files[f]);
+                if (in_fp != stdin) fclose(in_fp);
+                return 1;
+            }
             while (fgets(line, sizeof(line), in_fp)) {
                 char *p = line;
                 while (*p && isspace((unsigned char)*p)) p++;
@@ -184,8 +189,16 @@ int histo_cli_plot(int argc, char **argv, FILE *out, FILE *err) {
                 double val = strtod(p, &endp);
                 if (endp != p) {
                     if (count >= cap) {
-                        cap *= 2;
-                        samples = (double *)realloc(samples, cap * sizeof(double));
+                        size_t new_cap = cap * 2;
+                        double *next = (double *)realloc(samples, new_cap * sizeof(double));
+                        if (!next) {
+                            fprintf(err, "Error: Out of memory reading '%s'\n", files[f]);
+                            free(samples);
+                            if (in_fp != stdin) fclose(in_fp);
+                            return 1;
+                        }
+                        samples = next;
+                        cap = new_cap;
                     }
                     samples[count++] = val * (scale_input > 0.0 ? scale_input : 1.0);
                 }

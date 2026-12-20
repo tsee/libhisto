@@ -287,19 +287,37 @@ static double get_time_now_sec(void) {
 #endif
 }
 
-static void reservoir_init(tui_reservoir_t *r, size_t cap, bool is_2d, bool has_weights) {
-    if (!r) return;
+static bool reservoir_init(tui_reservoir_t *r, size_t cap, bool is_2d, bool has_weights) {
+    if (!r) return false;
+    memset(r, 0, sizeof(*r));
     if (cap < 1000) cap = TUI_RESERVOIR_DEFAULT_CAP;
     for (int c = 0; c < TUI_MAX_COLS; ++c) {
         r->col_data[c] = (double *)malloc(cap * sizeof(double));
+        if (!r->col_data[c]) {
+            for (int k = 0; k < c; ++k) {
+                free(r->col_data[k]);
+                r->col_data[k] = NULL;
+            }
+            return false;
+        }
     }
-    r->weights = has_weights ? (double *)malloc(cap * sizeof(double)) : NULL;
+    if (has_weights) {
+        r->weights = (double *)malloc(cap * sizeof(double));
+        if (!r->weights) {
+            for (int k = 0; k < TUI_MAX_COLS; ++k) {
+                free(r->col_data[k]);
+                r->col_data[k] = NULL;
+            }
+            return false;
+        }
+    }
     r->count = 0;
     r->cap = cap;
     r->head = 0;
     r->num_cols = is_2d ? 2 : 1;
     r->is_2d = is_2d;
     r->has_weights = has_weights;
+    return true;
 }
 
 static void reservoir_push(tui_reservoir_t *r, const double *cols, size_t num_cols, double w) {
@@ -817,11 +835,24 @@ bool tui_engine_init(tui_engine_t *eng, FILE *in_stream, bool is_2d, uint32_t nb
 
     if (is_2d) {
         eng->live_2d = histo2d_create_uniform(nbins, rmin, rmax, nbins, rmin, rmax, flags);
+        if (!eng->live_2d) {
+            histo_mutex_destroy(&eng->mutex);
+            return false;
+        }
     } else {
         eng->live_1d = histo_create_uniform(nbins, rmin, rmax, flags);
+        if (!eng->live_1d) {
+            histo_mutex_destroy(&eng->mutex);
+            return false;
+        }
     }
 
-    reservoir_init(&eng->reservoir, TUI_RESERVOIR_DEFAULT_CAP, is_2d, eng->has_weights);
+    if (!reservoir_init(&eng->reservoir, TUI_RESERVOIR_DEFAULT_CAP, is_2d, eng->has_weights)) {
+        if (eng->live_1d) { histo_destroy(eng->live_1d); eng->live_1d = NULL; }
+        if (eng->live_2d) { histo2d_destroy(eng->live_2d); eng->live_2d = NULL; }
+        histo_mutex_destroy(&eng->mutex);
+        return false;
+    }
     eng->auto_range = true;
     eng->auto_range_threshold = 0.05;
     eng->last_autorange_time_sec = get_time_now_sec();
@@ -862,11 +893,27 @@ bool tui_engine_init_shm(tui_engine_t *eng, const char *shm_path, bool is_2d, ui
 
     if (is_2d) {
         eng->live_2d = histo2d_create_uniform(nbins, rmin, rmax, nbins, rmin, rmax, flags);
+        if (!eng->live_2d) {
+            histo_shm_close(&eng->shm);
+            histo_mutex_destroy(&eng->mutex);
+            return false;
+        }
     } else {
         eng->live_1d = histo_create_uniform(nbins, rmin, rmax, flags);
+        if (!eng->live_1d) {
+            histo_shm_close(&eng->shm);
+            histo_mutex_destroy(&eng->mutex);
+            return false;
+        }
     }
 
-    reservoir_init(&eng->reservoir, TUI_RESERVOIR_DEFAULT_CAP, is_2d, false);
+    if (!reservoir_init(&eng->reservoir, TUI_RESERVOIR_DEFAULT_CAP, is_2d, false)) {
+        if (eng->live_1d) { histo_destroy(eng->live_1d); eng->live_1d = NULL; }
+        if (eng->live_2d) { histo2d_destroy(eng->live_2d); eng->live_2d = NULL; }
+        histo_shm_close(&eng->shm);
+        histo_mutex_destroy(&eng->mutex);
+        return false;
+    }
     eng->auto_range = true;
     eng->auto_range_threshold = 0.05;
     eng->last_autorange_time_sec = get_time_now_sec();
