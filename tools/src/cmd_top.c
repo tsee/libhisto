@@ -586,6 +586,26 @@ static void render_help_viewport(tui_frame_t *f, const tui_state_t *st, int widt
     }
 }
 
+static bool top_is_running(const tui_engine_t *eng) {
+    histo_mutex_lock((histo_mutex_t *)&eng->mutex);
+    bool r = eng->running;
+    histo_mutex_unlock((histo_mutex_t *)&eng->mutex);
+    return r;
+}
+
+static void top_set_running(tui_engine_t *eng, bool val) {
+    histo_mutex_lock(&eng->mutex);
+    eng->running = val;
+    histo_mutex_unlock(&eng->mutex);
+}
+
+static double top_get_rate(const tui_engine_t *eng) {
+    histo_mutex_lock((histo_mutex_t *)&eng->mutex);
+    double r = eng->current_rate_ops;
+    histo_mutex_unlock((histo_mutex_t *)&eng->mutex);
+    return r;
+}
+
 static void top_replace_frozen_1d(tui_state_t *st, histo_t *next) {
     if (!st->paused || !next) return;
     if (st->frozen_snapshot) histo_destroy(st->frozen_snapshot);
@@ -769,7 +789,7 @@ static void handle_command(tui_state_t *st, tui_engine_t *eng, const char *cmd) 
     } else if (strcasecmp(cmd, "help") == 0 || strcasecmp(cmd, "h") == 0) {
         st->modal = MODAL_HELP;
     } else if (strcasecmp(cmd, "quit") == 0 || strcasecmp(cmd, "q") == 0) {
-        eng->running = false;
+        top_set_running(eng, false);
     }
 }
 
@@ -1057,7 +1077,7 @@ static void tui_compose_frame(tui_frame_t *frame, tui_engine_t *eng, tui_state_t
             snprintf(badge, sizeof(badge), "[EOF | N=%llu]", (unsigned long long)n_entries);
         }
     } else {
-        double rate = eng->current_rate_ops;
+        double rate = top_get_rate(eng);
         char rate_str[32];
         if (rate >= 1e6) snprintf(rate_str, sizeof(rate_str), "%.1fM/s", rate / 1e6);
         else if (rate >= 1e3) snprintf(rate_str, sizeof(rate_str), "%.1fk/s", rate / 1e3);
@@ -1264,11 +1284,11 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
     tui_frame_t frame;
     tui_frame_init(&frame, 65536);
 
-    while (eng->running) {
+    while (top_is_running(eng)) {
         tui_key_event_t ev = tui_term_read_key(tty_fd, refresh_ms);
         if (ev.type != TUI_KEY_NONE) {
             if (ev.type == TUI_KEY_CTRL_C || (ev.type == TUI_KEY_CHAR && ev.ch == 3)) {
-                eng->running = false;
+                top_set_running(eng, false);
                 break;
             }
             if (st->cmd_active) {
@@ -1419,7 +1439,7 @@ static void tui_run_event_loop(tui_engine_t *eng, tui_state_t *st, const histo_t
                     switch (ev.ch) {
                         case 'q':
                         case 'Q':
-                            eng->running = false;
+                            top_set_running(eng, false);
                             break;
                         case ' ':
                             st->paused = !st->paused;
@@ -1808,7 +1828,7 @@ histo_status_t histo_top_run(histo_top_t *top) {
     if (!tui_term_init() || !tui_term_raw_enter()) {
         return HISTO_ERR_INVALID_ARG;
     }
-    top->eng.running = true;
+    top_set_running(&top->eng, true);
     tui_run_event_loop(&top->eng, &top->st, &top->opts);
     tui_term_restore();
     return HISTO_OK;
@@ -1816,14 +1836,12 @@ histo_status_t histo_top_run(histo_top_t *top) {
 
 void histo_top_stop(histo_top_t *top) {
     if (!top) return;
-    histo_mutex_lock(&top->eng.mutex);
-    top->eng.running = false;
-    histo_mutex_unlock(&top->eng.mutex);
+    top_set_running(&top->eng, false);
 }
 
 bool histo_top_is_running(const histo_top_t *top) {
     if (!top) return false;
-    return top->eng.running;
+    return top_is_running(&top->eng);
 }
 
 histo_status_t histo_top_view_1d(const histo_t *h, const histo_top_options_t *opts) {
