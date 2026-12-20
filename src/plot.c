@@ -605,6 +605,8 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
         }
     }
     if (max_content <= 0.0) max_content = 1.0;
+    double max_scaled_2d = opts->log_scale ? log10(max_content + 1.0) : max_content;
+    if (!(max_scaled_2d > 0.0)) max_scaled_2d = 1.0;
 
     bool is_ascii = (opts->style == HISTO_PLOT_STYLE_ASCII);
     const char *hbar = is_ascii ? "--" : "──";
@@ -630,7 +632,7 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
         for (uint32_t ix = 0; ix < nx; ++ix) {
             double c = 0.0;
             histo2d_bin_content(h, ix, (uint32_t)iy, &c);
-            double frac = (c > 0.0) ? (c / max_content) : 0.0;
+            double frac = (c > 0.0) ? ((opts->log_scale ? log10(c + 1.0) : c) / max_scaled_2d) : 0.0;
             if (isnan(frac)) frac = isinf(c) ? 1.0 : 0.0;
             if (frac > 1.0) frac = 1.0;
             if (opts->use_color) {

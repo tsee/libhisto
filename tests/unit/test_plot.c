@@ -391,8 +391,26 @@ void test_plot_sparkline_lowest_level_is_visible(void) {
     histo_destroy(h);
 }
 
+void test_plot_2d_log_scale_changes_density(void) {
+    histo2d_t *h2 = histo2d_create_uniform(2, 0.0, 2.0, 1, 0.0, 1.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h2);
+    histo2d_fill_w(h2, 0.5, 0.5, 100.0);
+    histo2d_fill_w(h2, 1.5, 0.5, 1000.0);
+    histo_plot_options_t opts = histo_plot_default_options();
+    opts.stats_mode = HISTO_STATS_NONE;
+    char *lin = NULL, *lg = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_string(h2, &opts, &lin));
+    opts.log_scale = true;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_string(h2, &opts, &lg));
+    TEST_ASSERT_TRUE(strcmp(lin, lg) != 0);
+    histo_free_buffer(lin);
+    histo_free_buffer(lg);
+    histo2d_destroy(h2);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_plot_2d_log_scale_changes_density);
     RUN_TEST(test_plot_sparkline_lowest_level_is_visible);
     RUN_TEST(test_plot_infinite_and_nan_bins_are_safe);
     RUN_TEST(test_plot_defaults_and_styles);
