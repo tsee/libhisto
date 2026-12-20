@@ -47,9 +47,10 @@ static void histo_xs_build_plot_options(pTHX_ int width, const char *style_str, 
             AV *av = (AV *)rv;
             SSize_t n = av_top_index(av) + 1;
             if (n > 0) {
-                histo_annotation_t *anns = (histo_annotation_t *)calloc((size_t)n, sizeof(histo_annotation_t));
+                histo_annotation_t *anns = NULL;
                 SSize_t i;
-                if (!anns) croak("Math::Histo::_plot: out of memory");
+                Newxz(anns, (size_t)n, histo_annotation_t);
+                SAVEFREEPV(anns);
                 for (i = 0; i < n; ++i) {
                     SV **pair_sv = av_fetch(av, i, 0);
                     if (pair_sv && SvROK(*pair_sv) && SvTYPE(SvRV(*pair_sv)) == SVt_PVAV) {
@@ -62,36 +63,36 @@ static void histo_xs_build_plot_options(pTHX_ int width, const char *style_str, 
                 }
                 opts->annotations = anns;
                 opts->num_annotations = (size_t)n;
-                *out_anns = anns;
+                *out_anns = NULL; /* Freed automatically by SAVEFREEPV on scope exit */
             }
         } else if (SvTYPE(rv) == SVt_PVHV) {
             HV *hv = (HV *)rv;
-            I32 count = hv_iterinit(hv);
-            (void)count;
             SSize_t cap = 8;
             SSize_t n = 0;
-            histo_annotation_t *anns = (histo_annotation_t *)calloc((size_t)cap, sizeof(histo_annotation_t));
+            histo_annotation_t *anns = NULL;
             HE *entry;
-            if (!anns) croak("Math::Histo::_plot: out of memory");
+            (void)hv_iterinit(hv);
+            Newxz(anns, (size_t)cap, histo_annotation_t);
             while ((entry = hv_iternext(hv)) != NULL) {
                 I32 klen = 0;
                 char *key = hv_iterkey(entry, &klen);
                 SV *val_sv = hv_iterval(hv, entry);
                 if (n >= cap) {
-                    cap *= 2;
-                    anns = (histo_annotation_t *)realloc(anns, (size_t)cap * sizeof(histo_annotation_t));
-                    if (!anns) croak("Math::Histo::_plot: out of memory");
+                    SSize_t new_cap = cap * 2;
+                    Renew(anns, (size_t)new_cap, histo_annotation_t);
+                    cap = new_cap;
                 }
                 anns[n].key = key ? key : "";
                 anns[n].value = (val_sv && SvOK(val_sv)) ? SvPV_nolen(val_sv) : "";
                 n++;
             }
             if (n > 0) {
+                SAVEFREEPV(anns);
                 opts->annotations = anns;
                 opts->num_annotations = (size_t)n;
-                *out_anns = anns;
+                *out_anns = NULL; /* Freed automatically by SAVEFREEPV on scope exit */
             } else {
-                free(anns);
+                Safefree(anns);
             }
         }
     }
@@ -970,14 +971,15 @@ serialize_json(histo_t *self, int pretty=0)
 SV *
 _plot(histo_t *self, int width=80, const char *style="blocks", const char *palette="viridis", int use_color=0, int log_scale=0, int show_errors=0, SV *title_sv=&PL_sv_undef, const char *stats_mode="default", SV *ann_sv=&PL_sv_undef)
     CODE:
-        if (!self) XSRETURN_UNDEF;
         histo_plot_options_t opts;
         histo_annotation_t *anns = NULL;
+        char *out_str = NULL;
+        histo_status_t st;
+        if (!self) XSRETURN_UNDEF;
         histo_xs_build_plot_options(aTHX_ width, style, palette, use_color, log_scale, show_errors,
                                     title_sv, stats_mode, ann_sv, &opts, &anns);
-        char *out_str = NULL;
-        histo_status_t st = histo_plot_1d_string(self, &opts, &out_str);
-        if (anns) free(anns);
+        st = histo_plot_1d_string(self, &opts, &out_str);
+        if (anns) Safefree(anns);
         if (st != HISTO_OK || !out_str) {
             croak("Math::Histo::_plot: rendering failed");
         }
@@ -1455,14 +1457,15 @@ serialize_json(histo2d_t *self, int pretty=0)
 SV *
 _plot(histo2d_t *self, int width=80, const char *style="blocks", const char *palette="viridis", int use_color=0, int log_scale=0, int show_errors=0, SV *title_sv=&PL_sv_undef, const char *stats_mode="default", SV *ann_sv=&PL_sv_undef)
     CODE:
-        if (!self) XSRETURN_UNDEF;
         histo_plot_options_t opts;
         histo_annotation_t *anns = NULL;
+        char *out_str = NULL;
+        histo_status_t st;
+        if (!self) XSRETURN_UNDEF;
         histo_xs_build_plot_options(aTHX_ width, style, palette, use_color, log_scale, show_errors,
                                     title_sv, stats_mode, ann_sv, &opts, &anns);
-        char *out_str = NULL;
-        histo_status_t st = histo_plot_2d_string(self, &opts, &out_str);
-        if (anns) free(anns);
+        st = histo_plot_2d_string(self, &opts, &out_str);
+        if (anns) Safefree(anns);
         if (st != HISTO_OK || !out_str) {
             croak("Math::Histo::2D::_plot: rendering failed");
         }
