@@ -6,6 +6,7 @@
 #include "histo/histo.h"
 #include "histo/histo2d.h"
 #include "histo/plot.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -351,8 +352,33 @@ void test_plot_ascii_and_non_ansi_hygiene(void) {
     histo_destroy(h);
 }
 
+void test_plot_infinite_and_nan_bins_are_safe(void) {
+    histo_t *h = histo_create_uniform(4, 0.0, 4.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill_w(h, 0.5, INFINITY);
+    histo_fill_w(h, 1.5, 5.0);
+    histo_plot_options_t opts = histo_plot_default_options();
+    char *out = NULL;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    TEST_ASSERT_NOT_NULL(out);
+    histo_free_buffer(out);
+    opts.style = HISTO_PLOT_STYLE_SPARKLINE;
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_1d_string(h, &opts, &out));
+    histo_free_buffer(out);
+    histo_destroy(h);
+
+    histo2d_t *h2 = histo2d_create_uniform(3, 0.0, 3.0, 3, 0.0, 3.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h2);
+    histo2d_fill_w(h2, 1.5, 1.5, INFINITY);
+    opts = histo_plot_default_options();
+    TEST_ASSERT_EQUAL_INT(HISTO_OK, histo_plot_2d_string(h2, &opts, &out));
+    histo_free_buffer(out);
+    histo2d_destroy(h2);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_plot_infinite_and_nan_bins_are_safe);
     RUN_TEST(test_plot_defaults_and_styles);
     RUN_TEST(test_plot_1d_styles_and_options);
     RUN_TEST(test_plot_1d_annotations_and_modes);

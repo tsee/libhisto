@@ -444,6 +444,9 @@ static void render_1d_console(histo_strbuf_t *sb, const histo_t *h, const histo_
 
         double val_scaled = opts->log_scale ? log10(content + 1.0) : content;
         double frac_total = val_scaled / max_scaled;
+        if (isnan(frac_total)) frac_total = isinf(val_scaled) ? 1.0 : 0.0;
+        if (frac_total < 0.0) frac_total = 0.0;
+        if (frac_total > 1.0) frac_total = 1.0;
         double bar_len_exact = frac_total * (double)bar_max_chars;
 
         if (opts->use_color) {
@@ -533,6 +536,9 @@ static void render_1d_sparkline(histo_strbuf_t *sb, const histo_t *h, const hist
 
         double val_scaled = opts->log_scale ? log10(content + 1.0) : content;
         double frac = val_scaled / max_scaled;
+        if (isnan(frac)) frac = isinf(val_scaled) ? 1.0 : 0.0;
+        if (frac < 0.0) frac = 0.0;
+        if (frac > 1.0) frac = 1.0;
         int level = (int)(frac * 8.0 + 0.5);
         if (level < 1) level = 1;
         if (level > 8) level = 8;
@@ -627,6 +633,8 @@ static void render_2d_heatmap(histo_strbuf_t *sb, const histo2d_t *h, const hist
             double c = 0.0;
             histo2d_bin_content(h, ix, (uint32_t)iy, &c);
             double frac = (c > 0.0) ? (c / max_content) : 0.0;
+            if (isnan(frac)) frac = isinf(c) ? 1.0 : 0.0;
+            if (frac > 1.0) frac = 1.0;
             if (opts->use_color) {
                 char bg[32];
                 histo_palette_sample_ansi_bg(opts->palette, frac, bg, sizeof(bg));
