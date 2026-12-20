@@ -1267,6 +1267,13 @@ static int build_py_plot_options(PyObject *args, PyObject *kwds,
                 refs[ref_idx++] = v_str;
                 anns[i].key = PyUnicode_AsUTF8(k_str);
                 anns[i].value = PyUnicode_AsUTF8(v_str);
+                if (!anns[i].key || !anns[i].value) {
+                    for (size_t r = 0; r < ref_idx; ++r) Py_DECREF(refs[r]);
+                    free(anns);
+                    free(refs);
+                    Py_DECREF(items_seq);
+                    return -1;
+                }
             }
             opts->annotations = anns;
             opts->num_annotations = (size_t)n;
