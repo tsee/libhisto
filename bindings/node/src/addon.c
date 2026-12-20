@@ -4407,6 +4407,11 @@ static char* napi_dup_str(napi_env env, napi_value val) {
     return buf;
 }
 
+static bool napi_check_pending(napi_env env) {
+    bool pending = false;
+    return napi_is_exception_pending(env, &pending) == napi_ok && pending;
+}
+
 static bool napi_parse_plot_options(napi_env env, napi_value opt_obj,
                                     histo_plot_options_t *opts,
                                     char **title_buf,
@@ -4421,108 +4426,147 @@ static bool napi_parse_plot_options(napi_env env, napi_value opt_obj,
 
     if (!opt_obj) return true;
     napi_valuetype vt = napi_undefined;
-    if (napi_typeof(env, opt_obj, &vt) != napi_ok || vt != napi_object) return true;
+    if (napi_typeof(env, opt_obj, &vt) != napi_ok) return false;
+    if (vt != napi_object) return true;
 
     bool has = false;
     napi_value prop;
+    histo_annotation_t *anns = NULL;
+    char **strs = NULL;
+    size_t sc = 0;
 
-    if (napi_has_named_property(env, opt_obj, "width", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "width", &prop) == napi_ok) {
-            int32_t w = 80;
-            if (napi_get_value_int32(env, prop, &w) == napi_ok) opts->width = (int)w;
+    if (napi_has_named_property(env, opt_obj, "width", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "width", &prop) != napi_ok) goto fail;
+        int32_t w = 80;
+        if (napi_get_value_int32(env, prop, &w) == napi_ok) opts->width = (int)w;
+        else if (napi_check_pending(env)) goto fail;
+    }
+    if (napi_has_named_property(env, opt_obj, "style", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "style", &prop) != napi_ok) goto fail;
+        char *s = napi_dup_str(env, prop);
+        if (!s) {
+            if (napi_check_pending(env)) goto fail;
+        } else {
+            opts->style = histo_plot_style_from_name(s);
+            free(s);
         }
     }
-    if (napi_has_named_property(env, opt_obj, "style", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "style", &prop) == napi_ok) {
-            char *s = napi_dup_str(env, prop);
-            if (s) { opts->style = histo_plot_style_from_name(s); free(s); }
+    if (napi_has_named_property(env, opt_obj, "palette", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "palette", &prop) != napi_ok) goto fail;
+        char *s = napi_dup_str(env, prop);
+        if (!s) {
+            if (napi_check_pending(env)) goto fail;
+        } else {
+            opts->palette = histo_palette_from_name(s);
+            free(s);
         }
     }
-    if (napi_has_named_property(env, opt_obj, "palette", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "palette", &prop) == napi_ok) {
-            char *s = napi_dup_str(env, prop);
-            if (s) { opts->palette = histo_palette_from_name(s); free(s); }
+    if (napi_has_named_property(env, opt_obj, "useColor", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "useColor", &prop) != napi_ok) goto fail;
+        bool b = false;
+        if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->use_color = b;
+        else if (napi_check_pending(env)) goto fail;
+    }
+    if (napi_has_named_property(env, opt_obj, "logScale", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "logScale", &prop) != napi_ok) goto fail;
+        bool b = false;
+        if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->log_scale = b;
+        else if (napi_check_pending(env)) goto fail;
+    }
+    if (napi_has_named_property(env, opt_obj, "showErrors", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "showErrors", &prop) != napi_ok) goto fail;
+        bool b = false;
+        if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->show_errors = b;
+        else if (napi_check_pending(env)) goto fail;
+    }
+    if (napi_has_named_property(env, opt_obj, "title", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "title", &prop) != napi_ok) goto fail;
+        napi_valuetype tvt = napi_undefined;
+        if (napi_typeof(env, prop, &tvt) != napi_ok) goto fail;
+        if (tvt != napi_null && tvt != napi_undefined) {
+            *title_buf = napi_dup_str(env, prop);
+            if (!*title_buf && napi_check_pending(env)) goto fail;
+            opts->title = *title_buf;
         }
     }
-    if (napi_has_named_property(env, opt_obj, "useColor", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "useColor", &prop) == napi_ok) {
-            bool b = false;
-            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->use_color = b;
+    if (napi_has_named_property(env, opt_obj, "statsMode", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "statsMode", &prop) != napi_ok) goto fail;
+        char *s = napi_dup_str(env, prop);
+        if (!s) {
+            if (napi_check_pending(env)) goto fail;
+        } else {
+            opts->stats_mode = napi_parse_stats_mode(s);
+            free(s);
         }
     }
-    if (napi_has_named_property(env, opt_obj, "logScale", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "logScale", &prop) == napi_ok) {
-            bool b = false;
-            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->log_scale = b;
-        }
-    }
-    if (napi_has_named_property(env, opt_obj, "showErrors", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "showErrors", &prop) == napi_ok) {
-            bool b = false;
-            if (napi_get_value_bool(env, prop, &b) == napi_ok) opts->show_errors = b;
-        }
-    }
-    if (napi_has_named_property(env, opt_obj, "title", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "title", &prop) == napi_ok) {
-            napi_valuetype tvt = napi_undefined;
-            if (napi_typeof(env, prop, &tvt) == napi_ok && tvt != napi_null && tvt != napi_undefined) {
-                *title_buf = napi_dup_str(env, prop);
-                opts->title = *title_buf;
-            }
-        }
-    }
-    if (napi_has_named_property(env, opt_obj, "statsMode", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "statsMode", &prop) == napi_ok) {
-            char *s = napi_dup_str(env, prop);
-            if (s) { opts->stats_mode = napi_parse_stats_mode(s); free(s); }
-        }
-    }
-    if (napi_has_named_property(env, opt_obj, "annotations", &has) == napi_ok && has) {
-        if (napi_get_named_property(env, opt_obj, "annotations", &prop) == napi_ok) {
-            bool is_arr = false;
-            napi_is_array(env, prop, &is_arr);
-            if (is_arr) {
-                uint32_t len = 0;
-                napi_get_array_length(env, prop, &len);
-                if (len > 0) {
-                    histo_annotation_t *anns = (histo_annotation_t *)calloc(len, sizeof(histo_annotation_t));
-                    char **strs = (char **)calloc((size_t)len * 2, sizeof(char *));
-                    if (anns && strs) {
-                        size_t sc = 0;
-                        for (uint32_t i = 0; i < len; ++i) {
-                            napi_value item;
-                            if (napi_get_element(env, prop, i, &item) != napi_ok) continue;
-                            bool item_is_arr = false;
-                            napi_is_array(env, item, &item_is_arr);
-                            napi_value kv, vv;
-                            if (item_is_arr) {
-                                if (napi_get_element(env, item, 0, &kv) != napi_ok ||
-                                    napi_get_element(env, item, 1, &vv) != napi_ok) continue;
-                            } else {
-                                if (napi_get_named_property(env, item, "key", &kv) != napi_ok ||
-                                    napi_get_named_property(env, item, "value", &vv) != napi_ok) continue;
-                            }
-                            char *ks = napi_dup_str(env, kv);
-                            char *vs = napi_dup_str(env, vv);
-                            if (ks) strs[sc++] = ks;
-                            if (vs) strs[sc++] = vs;
-                            anns[i].key = ks ? ks : "";
-                            anns[i].value = vs ? vs : "";
-                        }
-                        opts->annotations = anns;
-                        opts->num_annotations = len;
-                        *anns_out = anns;
-                        *ann_strs_out = strs;
-                        *ann_str_count_out = sc;
-                    } else {
-                        free(anns);
-                        free(strs);
-                    }
+    if (napi_has_named_property(env, opt_obj, "annotations", &has) != napi_ok) goto fail;
+    if (has) {
+        if (napi_get_named_property(env, opt_obj, "annotations", &prop) != napi_ok) goto fail;
+        bool is_arr = false;
+        if (napi_is_array(env, prop, &is_arr) != napi_ok) goto fail;
+        if (is_arr) {
+            uint32_t len = 0;
+            if (napi_get_array_length(env, prop, &len) != napi_ok) goto fail;
+            if (len > 0) {
+                anns = (histo_annotation_t *)calloc(len, sizeof(histo_annotation_t));
+                strs = (char **)calloc((size_t)len * 2, sizeof(char *));
+                if (!anns || !strs) {
+                    napi_throw_error(env, NULL, "out of memory allocating plot annotations");
+                    goto fail;
                 }
+                for (uint32_t i = 0; i < len; ++i) {
+                    napi_value item;
+                    if (napi_get_element(env, prop, i, &item) != napi_ok) goto fail;
+                    bool item_is_arr = false;
+                    if (napi_is_array(env, item, &item_is_arr) != napi_ok) goto fail;
+                    napi_value kv, vv;
+                    if (item_is_arr) {
+                        if (napi_get_element(env, item, 0, &kv) != napi_ok ||
+                            napi_get_element(env, item, 1, &vv) != napi_ok) goto fail;
+                    } else {
+                        napi_valuetype ivt = napi_undefined;
+                        if (napi_typeof(env, item, &ivt) != napi_ok) goto fail;
+                        if (ivt != napi_object) {
+                            throw_type_error(env, "each annotation must be an array pair or {key, value} object");
+                            goto fail;
+                        }
+                        if (napi_get_named_property(env, item, "key", &kv) != napi_ok ||
+                            napi_get_named_property(env, item, "value", &vv) != napi_ok) goto fail;
+                    }
+                    char *ks = napi_dup_str(env, kv);
+                    if (!ks && napi_check_pending(env)) goto fail;
+                    if (ks) strs[sc++] = ks;
+                    char *vs = napi_dup_str(env, vv);
+                    if (!vs && napi_check_pending(env)) goto fail;
+                    if (vs) strs[sc++] = vs;
+                    anns[i].key = ks ? ks : "";
+                    anns[i].value = vs ? vs : "";
+                }
+                opts->annotations = anns;
+                opts->num_annotations = len;
+                *anns_out = anns;
+                *ann_strs_out = strs;
+                *ann_str_count_out = sc;
             }
         }
     }
     return true;
+
+fail:
+    free(*title_buf);
+    *title_buf = NULL;
+    for (size_t i = 0; i < sc; ++i) free(strs[i]);
+    free(strs);
+    free(anns);
+    return false;
 }
 
 static napi_value n_histo_plot(napi_env env, napi_callback_info info) {
@@ -4538,7 +4582,9 @@ static napi_value n_histo_plot(napi_env env, napi_callback_info info) {
     histo_annotation_t *anns = NULL;
     char **ann_strs = NULL;
     size_t ann_str_count = 0;
-    napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count);
+    if (!napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count)) {
+        return NULL;
+    }
 
     char *out_str = NULL;
     histo_status_t st = histo_plot_1d_string(wrap->handle, &opts, &out_str);
@@ -4572,7 +4618,9 @@ static napi_value n_histo2d_plot(napi_env env, napi_callback_info info) {
     histo_annotation_t *anns = NULL;
     char **ann_strs = NULL;
     size_t ann_str_count = 0;
-    napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count);
+    if (!napi_parse_plot_options(env, (argc >= 2) ? args[1] : NULL, &opts, &title_buf, &anns, &ann_strs, &ann_str_count)) {
+        return NULL;
+    }
 
     char *out_str = NULL;
     histo_status_t st = histo_plot_2d_string(wrap->handle, &opts, &out_str);
