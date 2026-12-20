@@ -744,10 +744,10 @@ histo_status_t histo_plot_1d(const histo_t *h, const histo_plot_options_t *opts,
     histo_status_t st = histo_plot_1d_buffer(h, opts, &buf, &len);
     if (st != HISTO_OK) return st;
     if (buf) {
-        if (len > 0) fwrite(buf, 1, len, out);
+        if (len > 0 && fwrite(buf, 1, len, out) != len) st = HISTO_ERR_SERIALIZATION;
         histo_free_buffer(buf);
     }
-    return HISTO_OK;
+    return st;
 }
 
 histo_status_t histo_plot_2d_buffer(const histo2d_t *h, const histo_plot_options_t *opts,
@@ -809,8 +809,8 @@ histo_status_t histo_plot_2d(const histo2d_t *h, const histo_plot_options_t *opt
     histo_status_t st = histo_plot_2d_buffer(h, opts, &buf, &len);
     if (st != HISTO_OK) return st;
     if (buf) {
-        if (len > 0) fwrite(buf, 1, len, out);
+        if (len > 0 && fwrite(buf, 1, len, out) != len) st = HISTO_ERR_SERIALIZATION;
         histo_free_buffer(buf);
     }
-    return HISTO_OK;
+    return st;
 }

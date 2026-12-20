@@ -410,8 +410,21 @@ void test_plot_2d_log_scale_changes_density(void) {
     histo2d_destroy(h2);
 }
 
+void test_plot_file_write_failure_is_reported(void) {
+    histo_t *h = histo_create_uniform(2, 0.0, 2.0, HISTO_FLAG_NONE);
+    TEST_ASSERT_NOT_NULL(h);
+    histo_fill(h, 0.5);
+    FILE *ro = fopen("/dev/null", "r"); /* read-only stream: writes fail */
+    if (ro) {
+        TEST_ASSERT_EQUAL_INT(HISTO_ERR_SERIALIZATION, histo_plot_1d(h, NULL, ro));
+        fclose(ro);
+    }
+    histo_destroy(h);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_plot_file_write_failure_is_reported);
     RUN_TEST(test_plot_2d_log_scale_changes_density);
     RUN_TEST(test_plot_sparkline_lowest_level_is_visible);
     RUN_TEST(test_plot_infinite_and_nan_bins_are_safe);
