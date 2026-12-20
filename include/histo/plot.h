@@ -96,9 +96,9 @@ typedef struct histo_plot_options {
     const histo_annotation_t *annotations;     /**< Optional array of custom key/value annotations */
     size_t                    num_annotations; /**< Number of elements in annotations array */
     histo_plot_format_t       format;          /**< Output target format (default: HISTO_PLOT_FORMAT_TERMINAL) */
-    int                       height;          /**< Target height: rows for TERMINAL or pixels for image/vector targets (<= 0 uses auto height) */
-    const char               *x_label;         /**< Optional X-axis label (NULL for none) */
-    const char               *y_label;         /**< Optional Y-axis label (NULL for none) */
+    int                       height;          /**< Reserved for future backends (rows/pixels; <= 0 uses auto height; currently unused by TERMINAL) */
+    const char               *x_label;         /**< Reserved for future backends: optional X-axis label (NULL for none; currently unused by TERMINAL) */
+    const char               *y_label;         /**< Reserved for future backends: optional Y-axis label (NULL for none; currently unused by TERMINAL) */
 } histo_plot_options_t;
 
 /**
